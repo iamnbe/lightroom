@@ -3,7 +3,6 @@ import {
   SLIDER_GROUPS,
   defaultEditState,
   type AdjustmentKey,
-  type Adjustments,
   type Crop,
   type EditState,
   type Geometry,
@@ -11,10 +10,13 @@ import {
 import { clampCrop, cropForAspect, fitCropToStraighten, orientedSize, outputSize, type Size } from '../engine/geometry'
 import * as H from '../engine/history'
 import { decodeBlob, fitImage, makeThumbnail } from '../engine/image'
+import { defaultCurves, defaultHsl, type Curves, type HslBands } from '../engine/color'
 import { BUILT_IN_PRESETS, type Preset } from '../engine/presets'
 import { Renderer } from '../engine/renderer'
 import { getOriginal, getPhoto, updatePhoto, type PhotoRecord } from '../store/db'
+import { ColorMixer } from './ColorMixer'
 import { CropOverlay } from './CropOverlay'
+import { CurveEditor } from './CurveEditor'
 import { ExportSheet } from './ExportSheet'
 import { Histogram } from './Histogram'
 import { Icon } from './Icon'
@@ -23,13 +25,13 @@ import { Slider } from './Slider'
 
 const PREVIEW_EDGE = 2048
 
-type Tab = 'presets' | 'light' | 'color' | 'effects' | 'detail' | 'crop'
+type Tab = 'presets' | 'light' | 'curve' | 'color' | 'effects' | 'crop'
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'presets', label: 'Preset', icon: 'presets' },
   { id: 'light', label: 'Cahaya', icon: 'light' },
+  { id: 'curve', label: 'Kurva', icon: 'curve' },
   { id: 'color', label: 'Warna', icon: 'color' },
   { id: 'effects', label: 'Efek', icon: 'effects' },
-  { id: 'detail', label: 'Detail', icon: 'detail' },
   { id: 'crop', label: 'Potong', icon: 'crop' },
 ]
 
@@ -169,7 +171,9 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     setHist((h) => H.preview(h, { ...h.present, geometry: { ...h.present.geometry, ...g } }))
   const applyGeom = (g: Partial<Geometry>) =>
     setHist((h) => H.apply(h, { ...h.present, geometry: { ...h.present.geometry, ...g } }))
-  const applyAdjustments = (a: Adjustments) => setHist((h) => H.apply(h, { ...h.present, adjustments: { ...a } }))
+  const previewHsl = (hsl: HslBands) => setHist((h) => H.preview(h, { ...h.present, hsl }))
+  const previewCurves = (curves: Curves) => setHist((h) => H.preview(h, { ...h.present, curves }))
+  const applyCurves = (curves: Curves) => setHist((h) => H.apply(h, { ...h.present, curves }))
 
   const undo = () => setHist((h) => H.undo(h))
   const redo = () => setHist((h) => H.redo(h))
@@ -209,7 +213,17 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     applyGeom(defaultEditState().geometry)
   }
 
-  const applyPreset = (p: Preset) => applyAdjustments(p.adjustments)
+  const applyPreset = (p: Preset) =>
+    setHist((h) =>
+      H.apply(h, {
+        ...h.present,
+        adjustments: { ...p.adjustments },
+        hsl: structuredClone(p.hsl ?? defaultHsl()),
+        curves: structuredClone(p.curves ?? defaultCurves()),
+      }),
+    )
+  const curveHist =
+    histogram && ({ rgb: histogram.l, r: histogram.r, g: histogram.g, b: histogram.b } as const)
 
   const group = SLIDER_GROUPS.find((x) => x.id === tab)
   const exportName = useMemo(() => (photo?.name ?? 'foto').replace(/\.[^.]+$/, '') + '-kilau', [photo])
@@ -272,7 +286,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
 
       <div className="panel">
         <div className="panel-body">
-          {tab === 'presets' && <PresetsPanel current={state.adjustments} onApply={applyPreset} builtIn={BUILT_IN_PRESETS} />}
+          {tab === 'presets' && <PresetsPanel current={state} onApply={applyPreset} builtIn={BUILT_IN_PRESETS} />}
           {group &&
             group.sliders.map((s) => (
               <Slider
@@ -289,6 +303,17 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
                 onEnd={end}
               />
             ))}
+          {tab === 'color' && <ColorMixer hsl={state.hsl} onStart={begin} onChange={previewHsl} onEnd={end} />}
+          {tab === 'curve' && (
+            <CurveEditor
+              curves={state.curves}
+              histogram={curveHist ? curveHist.rgb : null}
+              onStart={begin}
+              onChange={previewCurves}
+              onEnd={end}
+              onApply={applyCurves}
+            />
+          )}
           {cropMode && (
             <div className="crop-tools">
               <div className="chips">

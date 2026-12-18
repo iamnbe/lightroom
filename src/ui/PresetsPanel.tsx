@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
-import { DEFAULT_ADJUSTMENTS, type Adjustments } from '../engine/adjustments'
+import { DEFAULT_ADJUSTMENTS, type EditState } from '../engine/adjustments'
+import { defaultCurves, defaultHsl } from '../engine/color'
 import type { Preset } from '../engine/presets'
 import { deleteUserPreset, listUserPresets, newId, saveUserPreset } from '../store/db'
 import { Icon } from './Icon'
 
 interface Props {
-  current: Adjustments
+  current: EditState
   builtIn: Preset[]
   onApply: (p: Preset) => void
 }
 
-const same = (a: Adjustments, b: Adjustments) => JSON.stringify(a) === JSON.stringify(b)
+const look = (p: Pick<Preset, 'adjustments' | 'hsl' | 'curves'>) =>
+  JSON.stringify([p.adjustments, p.hsl ?? defaultHsl(), p.curves ?? defaultCurves()])
 
 export function PresetsPanel({ current, builtIn, onApply }: Props) {
   const [mine, setMine] = useState<Preset[]>([])
@@ -18,10 +20,12 @@ export function PresetsPanel({ current, builtIn, onApply }: Props) {
     void listUserPresets().then(setMine)
   }, [])
 
+  const currentLook = look(current)
+
   const saveCurrent = async () => {
     const name = window.prompt('Nama preset:', `Preset ${mine.length + 1}`)
     if (!name?.trim()) return
-    const p: Preset = { id: newId(), name: name.trim(), adjustments: { ...current } }
+    const p: Preset = { id: newId(), name: name.trim(), adjustments: { ...current.adjustments }, hsl: structuredClone(current.hsl), curves: structuredClone(current.curves) }
     await saveUserPreset(p)
     setMine(await listUserPresets())
   }
@@ -33,7 +37,7 @@ export function PresetsPanel({ current, builtIn, onApply }: Props) {
   }
 
   const item = (p: Preset, removable: boolean) => (
-    <div key={p.id} className={same(p.adjustments, current) ? 'preset on' : 'preset'}>
+    <div key={p.id} className={look(p) === currentLook ? 'preset on' : 'preset'}>
       <button className="preset-name" onClick={() => onApply(p)}>
         {p.name}
       </button>
