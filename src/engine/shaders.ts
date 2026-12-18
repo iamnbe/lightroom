@@ -31,6 +31,56 @@ void main() {
   outColor = c;
 }`
 
+/**
+ * Noise reduction prepass (runs only when its sliders change).
+ * Edge-aware (bilateral) filter on luminance plus a wider edge-aware blur on
+ * chroma, done in YCbCr so color noise can be removed harder than detail.
+ */
+export const DENOISE_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+uniform float uLuma;    // 0..1
+uniform float uColor;   // 0..1
+uniform float uDetail;  // 0..1, keeps fine luminance detail
+out vec4 outColor;
+
+vec3 toYcc(vec3 c) {
+  float y = dot(c, vec3(0.299, 0.587, 0.114));
+  return vec3(y, (c.b - y) * 0.564, (c.r - y) * 0.713);
+}
+vec3 toRgb(vec3 v) {
+  return vec3(v.x + 1.403 * v.z, v.x - 0.344 * v.y - 0.714 * v.z, v.x + 1.773 * v.y);
+}
+
+void main() {
+  vec3 c0 = toYcc(textureLod(uTex, vUv, 0.0).rgb);
+  float sr = 0.015 + 0.11 * uLuma;          // range sigma for luminance
+  float yAcc = 0.0, yW = 0.0;
+  vec2 cAcc = vec2(0.0);
+  float cW = 0.0;
+  for (int j = -3; j <= 3; j++)
+    for (int i = -3; i <= 3; i++) {
+      vec2 o = vec2(float(i), float(j));
+      float sp = exp(-dot(o, o) / 8.0);
+      vec3 n = toYcc(textureLod(uTex, vUv + o * uTexel, 0.0).rgb);
+      float dy = n.x - c0.x;
+      float w = sp * exp(-(dy * dy) / (2.0 * sr * sr));
+      yAcc += n.x * w;
+      yW += w;
+      // chroma: twice the radius, edge-aware on luminance only
+      vec3 m = toYcc(textureLod(uTex, vUv + o * 2.0 * uTexel, 0.0).rgb);
+      float dm = m.x - c0.x;
+      float wc = exp(-dot(o, o) / 18.0) * exp(-(dm * dm) / 0.02);
+      cAcc += m.yz * wc;
+      cW += wc;
+    }
+  float y = mix(c0.x, yAcc / yW, uLuma * (1.0 - 0.6 * uDetail));
+  vec2 cc = mix(c0.yz, cAcc / cW, uColor);
+  outColor = vec4(clamp(toRgb(vec3(y, cc)), 0.0, 1.0), 1.0);
+}`
+
 /** Main develop shader: geometry + full color pipeline. */
 export const DEVELOP_FRAG = /* glsl */ `#version 300 es
 precision highp float;
@@ -69,6 +119,8 @@ uniform sampler2D uCurve;   // 256x1 LUT, master + per-channel tone curves
 uniform bool uUseCurve;
 uniform vec3 uHsl[8];       // per band: hue shift (deg), saturation, luminance (-1..1)
 uniform bool uUseHsl;
+uniform float uTexture;      // -1..1 mid-frequency detail
+uniform float uTexLod;       // mip level used as the 'texture' blur
 uniform bool uUseLens;
 uniform vec4 uLensA;         // cos, sin, scale, aspect
 uniform vec4 uLensB;         // persp x, persp y, distortion k, lens vignetting
@@ -262,6 +314,12 @@ void main() {
            + texture(uSrc, uv - vec2(0.0, uSrcTexel.y)).rgb;
     float detail = dot(src - n * 0.25, LUMA);
     src += clamp(detail, -0.25, 0.25) * uSharpen;
+  }
+  if (uTexture != 0.0) {
+    // texture: boost/soften fine-to-medium detail without touching edges as much as clarity
+    vec3 coarse = textureLod(uSrc, uv, uTexLod).rgb;
+    float td = dot(src - coarse, LUMA);
+    src += clamp(td, -0.2, 0.2) * uTexture * (uTexture > 0.0 ? 1.2 : 0.8);
   }
   vec3 blur = texture(uBlur, uv).rgb;
   float localDetail = dot(src - blur, LUMA);

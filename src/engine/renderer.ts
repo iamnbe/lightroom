@@ -3,7 +3,7 @@ import { isLensNeutral, lensParams } from './lens'
 import { MAX_MASKS, rasterizeStrokes, strokesSignature, type Mask } from './masks'
 import { buildCurveLut, COLOR_BANDS, GRADE_ZONES, hueTint, isGradingNeutral, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
 import { orientedSize, type Size } from './geometry'
-import { BLUR_FRAG, COPY_FRAG, DEVELOP_FRAG, VERT } from './shaders'
+import { BLUR_FRAG, COPY_FRAG, DENOISE_FRAG, DEVELOP_FRAG, VERT } from './shaders'
 
 const BLUR_LONG_EDGE = 256
 
@@ -33,6 +33,11 @@ export class Renderer {
   private develop: Program
   private copy: Program
   private blur: Program
+  private denoise: Program
+  /** Denoised copy of the source; used instead of it when noise reduction is on. */
+  private denoised: Target | null = null
+  private denoiseKey = ''
+  private srcVersion = 0
   private vao: WebGLVertexArrayObject
   private src: WebGLTexture | null = null
   private blurA: Target | null = null
@@ -68,6 +73,7 @@ export class Renderer {
     this.develop = this.makeProgram(DEVELOP_FRAG)
     this.copy = this.makeProgram(COPY_FRAG)
     this.blur = this.makeProgram(BLUR_FRAG)
+    this.denoise = this.makeProgram(DENOISE_FRAG)
     const vao = gl.createVertexArray()!
     gl.bindVertexArray(vao)
     const buf = gl.createBuffer()
@@ -194,6 +200,7 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     this.src = tex
     this.srcSize = { w, h }
+    this.srcVersion++
     this.buildBlur()
   }
 
@@ -265,6 +272,8 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
 
     this.setMaskUniforms(state.masks)
+    gl.uniform1f(this.u(p, 'uTexture'), a.texture / 100)
+    gl.uniform1f(this.u(p, 'uTexLod'), Math.max(1, 2 + Math.log2(Math.max(this.srcSize.w, this.srcSize.h) / 2048)))
 
     const useLens = !isLensNeutral(state.lens)
     gl.uniform1i(this.u(p, 'uUseLens'), useLens ? 1 : 0)
@@ -431,6 +440,7 @@ export class Renderer {
   render(state: EditState, opts: RenderOptions = {}) {
     if (!this.src || !this.blurA) return
     this.ensureHeals(state.heals)
+    this.ensureDenoise(state.adjustments)
     const gl = this.gl
     const w = this.canvas.width
     const h = this.canvas.height
@@ -441,10 +451,43 @@ export class Renderer {
     this.drawTo(null, w, h)
   }
 
+  /** Run the noise reduction prepass if its settings (or the photo) changed. */
+  private ensureDenoise(a: Adjustments) {
+    const gl = this.gl
+    const on = a.noiseLuma > 0 || a.noiseColor > 0
+    if (!on) {
+      this.denoiseKey = ''
+      return
+    }
+    const key = `${this.srcVersion}:${a.noiseLuma}:${a.noiseColor}:${a.noiseDetail}`
+    if (key === this.denoiseKey && this.denoised) return
+    const { w, h } = this.srcSize
+    if (!this.denoised || this.denoised.w !== w || this.denoised.h !== h) {
+      this.freeTarget(this.denoised)
+      this.denoised = this.makeTarget(w, h)
+    }
+    gl.useProgram(this.denoise.prog)
+    const p = this.denoise
+    gl.uniform1i(this.u(p, 'uFlipY'), 0)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.src)
+    gl.uniform1i(this.u(p, 'uTex'), 0)
+    gl.uniform2f(this.u(p, 'uTexel'), 1 / w, 1 / h)
+    gl.uniform1f(this.u(p, 'uLuma'), a.noiseLuma / 100)
+    gl.uniform1f(this.u(p, 'uColor'), a.noiseColor / 100)
+    gl.uniform1f(this.u(p, 'uDetail'), a.noiseDetail / 100)
+    this.drawTo(this.denoised, w, h)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.bindTexture(gl.TEXTURE_2D, this.denoised.tex)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    this.denoiseKey = key
+  }
+
   private bindSources() {
     const gl = this.gl
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, this.src)
+    gl.bindTexture(gl.TEXTURE_2D, this.denoiseKey && this.denoised ? this.denoised.tex : this.src)
     gl.uniform1i(this.u(this.develop, 'uSrc'), 0)
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, this.blurA!.tex)
@@ -455,6 +498,8 @@ export class Renderer {
   /** RGB + luminance histogram (64 bins each) of the edited result. */
   histogram(state: EditState): { r: Uint32Array; g: Uint32Array; b: Uint32Array; l: Uint32Array } | null {
     if (!this.src || !this.blurA) return null
+    this.ensureHeals(state.heals)
+    this.ensureDenoise(state.adjustments)
     const gl = this.gl
     const g = state.geometry
     const o = orientedSize(this.srcSize, g.rotate90)
@@ -501,6 +546,7 @@ export class Renderer {
     this.freeTarget(this.blurA)
     this.freeTarget(this.blurB)
     this.freeTarget(this.histTarget)
+    this.freeTarget(this.denoised)
     gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
 }

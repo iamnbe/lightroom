@@ -10,7 +10,7 @@ Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan e
 - Cahaya: Eksposur, Kontras, Highlight, Bayangan, Putih, Hitam
 - Warna: Suhu, Rona, Vibrance, Saturasi
 - Efek: Kejelasan, Hilangkan Kabut, Vinyet, Grain
-- Detail: Ketajaman
+- Detail: Tekstur, Ketajaman, Kurangi noise (luminans + detail), Noise warna. Filter tepi-sadar (edge-aware) di GPU, berjalan offline di perangkat
 - Kurva tone: RGB dan per channel (merah, hijau, biru), titik bisa ditambah/digeser/dihapus
 - Pencampur warna (HSL): hue, saturasi, luminans untuk 8 warna
 - Color grading: roda warna untuk bayangan, midtone, highlight, dan global, plus pembauran dan keseimbangan

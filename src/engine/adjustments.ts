@@ -19,6 +19,10 @@ export interface Adjustments {
   sharpening: number // 0..150
   vignette: number // -100..100 (negative darkens edges)
   grain: number // 0..100
+  texture: number // -100..100
+  noiseLuma: number // 0..100
+  noiseDetail: number // 0..100
+  noiseColor: number // 0..100
 }
 
 export interface Crop {
@@ -76,6 +80,10 @@ export const DEFAULT_ADJUSTMENTS: Adjustments = {
   sharpening: 0,
   vignette: 0,
   grain: 0,
+  texture: 0,
+  noiseLuma: 0,
+  noiseDetail: 50,
+  noiseColor: 0,
 }
 
 export const FULL_CROP: Crop = { x: 0, y: 0, w: 1, h: 1 }
@@ -168,7 +176,17 @@ export const SLIDER_GROUPS: SliderGroup[] = [
       { key: 'dehaze', label: 'Hilangkan Kabut', min: -100, max: 100, step: 1 },
       { key: 'vignette', label: 'Vinyet', min: -100, max: 100, step: 1 },
       { key: 'grain', label: 'Grain', min: 0, max: 100, step: 1 },
+    ],
+  },
+  {
+    id: 'detail',
+    label: 'Detail',
+    sliders: [
+      { key: 'texture', label: 'Tekstur', min: -100, max: 100, step: 1 },
       { key: 'sharpening', label: 'Ketajaman', min: 0, max: 150, step: 1 },
+      { key: 'noiseLuma', label: 'Kurangi noise', min: 0, max: 100, step: 1 },
+      { key: 'noiseDetail', label: 'Detail noise', min: 0, max: 100, step: 1 },
+      { key: 'noiseColor', label: 'Noise warna', min: 0, max: 100, step: 1 },
     ],
   },
 ]
