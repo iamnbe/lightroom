@@ -61,3 +61,20 @@ describe('normalizeEditState', () => {
     expect(s.curves.rgb).toHaveLength(2)
   })
 })
+
+import { mainRegions } from '../subject'
+
+describe('mainRegions', () => {
+  it('keeps the big subject and drops small specks and non-subject classes', () => {
+    const w = 10
+    const h = 10
+    const cats = new Uint8Array(w * h)
+    for (let y = 2; y < 8; y++) for (let x = 2; x < 8; x++) cats[y * w + x] = 15 // person, 36 px
+    cats[0] = 15 // 1 px speck
+    cats[9] = 18 // sofa
+    const keep = mainRegions(cats, w, h)
+    expect(keep[5 * w + 5]).toBe(1)
+    expect(keep[0]).toBe(0)
+    expect(keep[9]).toBe(0)
+  })
+})

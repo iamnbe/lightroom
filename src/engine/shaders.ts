@@ -54,7 +54,8 @@ uniform float uHighlights;
 uniform float uShadows;
 uniform float uWhites;
 uniform float uBlacks;
-uniform vec3 uWB;           // per-channel white balance gain (linear)
+uniform float uTemp;
+uniform float uTint;
 uniform float uVibrance;
 uniform float uSaturation;
 uniform float uClarity;
@@ -68,6 +69,20 @@ uniform sampler2D uCurve;   // 256x1 LUT, master + per-channel tone curves
 uniform bool uUseCurve;
 uniform vec3 uHsl[8];       // per band: hue shift (deg), saturation, luminance (-1..1)
 uniform bool uUseHsl;
+
+// masks (local adjustments), up to 4
+uniform vec2 uSrcScale;      // source size / long edge: makes mask distances round
+uniform int uMaskType[4];    // 0 none, 1 linear, 2 radial, 3 raster (brush/subject)
+uniform vec4 uMaskGeo[4];    // linear: x0,y0,x1,y1 / radial: cx,cy,rx,ry (scaled space)
+uniform vec2 uMaskOpt[4];    // feather, invert
+uniform vec4 uMaskAdj0[4];   // exposure, contrast, highlights, shadows
+uniform vec4 uMaskAdj1[4];   // whites, blacks, temperature, tint
+uniform vec4 uMaskAdj2[4];   // saturation, clarity, dehaze, -
+uniform sampler2D uMaskTex0;
+uniform sampler2D uMaskTex1;
+uniform sampler2D uMaskTex2;
+uniform sampler2D uMaskTex3;
+uniform int uShowMask;       // index of mask to tint red, -1 for none
 
 out vec4 outColor;
 
@@ -136,6 +151,41 @@ vec3 applyCurve(vec3 c) {
   return vec3(texture(uCurve, vec2(t.r, 0.5)).r, texture(uCurve, vec2(t.g, 0.5)).g, texture(uCurve, vec2(t.b, 0.5)).b);
 }
 
+vec3 wbGain(float t, float m) {
+  vec3 wb = vec3(exp(t * 0.35 + m * 0.12), exp(-m * 0.3), exp(-t * 0.35 + m * 0.12));
+  return wb / dot(wb, LUMA); // keep overall brightness stable
+}
+
+float rasterMask(int i, vec2 uv) {
+  if (i == 0) return texture(uMaskTex0, uv).a;
+  if (i == 1) return texture(uMaskTex1, uv).a;
+  if (i == 2) return texture(uMaskTex2, uv).a;
+  return texture(uMaskTex3, uv).a;
+}
+
+float maskWeight(int i, vec2 uv) {
+  int type = uMaskType[i];
+  if (type == 0) return 0.0;
+  vec2 p = uv * uSrcScale;
+  vec4 g = uMaskGeo[i];
+  float w = 0.0;
+  if (type == 1) {
+    vec2 a = g.xy * uSrcScale;
+    vec2 b = g.zw * uSrcScale;
+    vec2 ab = b - a;
+    float t = dot(p - a, ab) / max(dot(ab, ab), 1e-8);
+    w = 1.0 - smoothstep(0.0, 1.0, t);
+  } else if (type == 2) {
+    vec2 c = g.xy * uSrcScale;
+    float d = length((p - c) / max(g.zw, vec2(1e-4)));
+    float f = clamp(uMaskOpt[i].x, 0.001, 1.0);
+    w = 1.0 - smoothstep(1.0 - f, 1.0, d);
+  } else {
+    w = rasterMask(i, uv);
+  }
+  return uMaskOpt[i].y > 0.5 ? 1.0 - w : w;
+}
+
 float levels(float y, float bp, float wp) { return (y - bp) / max(wp - bp, 1e-4); }
 
 void main() {
@@ -150,6 +200,30 @@ void main() {
   vec3 src = texture(uSrc, uv).rgb;
   if (uBypass) { outColor = vec4(src, 1.0); return; }
 
+  // --- Masks: blend local adjustments into the global ones per pixel ---
+  float exposure = uExposure, contrast = uContrast, highlights = uHighlights, shadows = uShadows;
+  float whites = uWhites, blacks = uBlacks, temp = uTemp, tint = uTint;
+  float saturation = uSaturation, clarity = uClarity, dehaze = uDehaze;
+  float shown = 0.0;
+  for (int i = 0; i < 4; i++) {
+    if (uMaskType[i] == 0) continue;
+    float m = maskWeight(i, uv);
+    if (i == uShowMask) shown = m;
+    exposure += m * uMaskAdj0[i].x;
+    contrast += m * uMaskAdj0[i].y;
+    highlights += m * uMaskAdj0[i].z;
+    shadows += m * uMaskAdj0[i].w;
+    whites += m * uMaskAdj1[i].x;
+    blacks += m * uMaskAdj1[i].y;
+    temp += m * uMaskAdj1[i].z;
+    tint += m * uMaskAdj1[i].w;
+    saturation += m * uMaskAdj2[i].x;
+    clarity += m * uMaskAdj2[i].y;
+    dehaze += m * uMaskAdj2[i].z;
+  }
+  contrast = clamp(contrast, -1.0, 1.0);
+  saturation = max(saturation, -1.0);
+
   // --- Detail (in display space, before tone) ---
   if (uSharpen > 0.0) {
     vec3 n = texture(uSrc, uv + vec2(uSrcTexel.x, 0.0)).rgb
@@ -163,20 +237,20 @@ void main() {
   float localDetail = dot(src - blur, LUMA);
 
   // --- Dehaze (dark-channel style, uses local blurred haze estimate) ---
-  if (uDehaze != 0.0) {
+  if (dehaze != 0.0) {
     float haze = min(min(blur.r, blur.g), blur.b);
-    if (uDehaze > 0.0) {
-      float t = uDehaze * 0.75 * haze;
+    if (dehaze > 0.0) {
+      float t = dehaze * 0.75 * haze;
       src = (src - t) / max(1.0 - t, 0.15);
     } else {
-      src = mix(src, vec3(0.75), -uDehaze * 0.45);
+      src = mix(src, vec3(0.75), -dehaze * 0.45);
     }
   }
 
   // --- White balance + exposure in linear light ---
   vec3 lin = toLinear(clamp(src, 0.0, 1.0));
-  lin *= uWB;
-  lin *= exp2(uExposure);
+  lin *= wbGain(temp, tint);
+  lin *= exp2(exposure);
   vec3 c = toGamma(lin);
 
   // --- Tone (on perceptual luminance) ---
@@ -184,34 +258,34 @@ void main() {
   float y0 = y;
 
   // whites / blacks: masked levels
-  float bp = -uBlacks * 0.12;
-  float wp = 1.0 - uWhites * 0.25;
+  float bp = -blacks * 0.12;
+  float wp = 1.0 - whites * 0.25;
   float yl = levels(y, bp, wp);
   float wMask = smoothstep(0.2, 1.0, y);
   float bMask = 1.0 - smoothstep(0.0, 0.8, y);
-  y += (yl - y) * clamp(wMask * step(0.0001, abs(uWhites)) + bMask * step(0.0001, abs(uBlacks)), 0.0, 1.0);
+  y += (yl - y) * clamp(wMask * step(0.0001, abs(whites)) + bMask * step(0.0001, abs(blacks)), 0.0, 1.0);
 
   // highlights
   float hMask = smoothstep(0.25, 1.0, y);
-  if (uHighlights < 0.0) y += uHighlights * 0.35 * hMask * y;
-  else y += uHighlights * 0.4 * hMask * (1.0 - clamp(y, 0.0, 1.0));
+  if (highlights < 0.0) y += highlights * 0.35 * hMask * y;
+  else y += highlights * 0.4 * hMask * (1.0 - clamp(y, 0.0, 1.0));
 
   // shadows
   float sMask = 1.0 - smoothstep(0.0, 0.75, y);
-  y += uShadows * 0.9 * sMask * clamp(y, 0.0, 1.0) * (1.0 - clamp(y, 0.0, 1.0));
+  y += shadows * 0.9 * sMask * clamp(y, 0.0, 1.0) * (1.0 - clamp(y, 0.0, 1.0));
 
   // contrast (S-curve around mid gray)
   float yc = clamp(y, 0.0, 1.0);
-  if (uContrast > 0.0) {
+  if (contrast > 0.0) {
     float s = yc * yc * (3.0 - 2.0 * yc);
-    y = mix(y, s, uContrast);
+    y = mix(y, s, contrast);
   } else {
-    y = mix(y, 0.5 + (y - 0.5) * 0.45, -uContrast);
+    y = mix(y, 0.5 + (y - 0.5) * 0.45, -contrast);
   }
 
   // clarity: local contrast, strongest in the midtones
   float mid = 1.0 - pow(2.0 * clamp(y, 0.0, 1.0) - 1.0, 2.0);
-  y += uClarity * 1.1 * localDetail * mid;
+  y += clarity * 1.1 * localDetail * mid;
 
   // re-apply luminance change to color
   if (y < y0) c *= y / max(y0, 1e-4);
@@ -228,8 +302,8 @@ void main() {
   float sat = mx - mn;
   float vib = uVibrance > 0.0 ? uVibrance * (1.0 - clamp(sat, 0.0, 1.0)) * 1.2 : uVibrance;
   c = yy + (c - yy) * max(0.0, 1.0 + vib);
-  c = yy + (c - yy) * max(0.0, 1.0 + uSaturation);
-  if (uClarity > 0.0) c = yy + (c - yy) * (1.0 + uClarity * 0.08); // clarity adds a touch of punch
+  c = yy + (c - yy) * max(0.0, 1.0 + saturation);
+  if (clarity > 0.0) c = yy + (c - yy) * (1.0 + clarity * 0.08); // clarity adds a touch of punch
 
   // --- Vignette ---
   if (uVignette != 0.0) {
@@ -248,6 +322,8 @@ void main() {
     float gy = dot(c, LUMA);
     c += n * uGrain * 0.16 * (0.4 + 0.6 * (1.0 - abs(2.0 * gy - 1.0)));
   }
+
+  if (uShowMask >= 0) c = mix(c, vec3(1.0, 0.18, 0.12), shown * 0.6);
 
   outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`

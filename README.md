@@ -12,6 +12,7 @@ Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan e
 - Detail: Ketajaman
 - Kurva tone: RGB dan per channel (merah, hijau, biru), titik bisa ditambah/digeser/dihapus
 - Pencampur warna (HSL): hue, saturasi, luminans untuk 8 warna
+- Masker (maks. 4 per foto) dengan penyesuaian lokal: gradien linear, gradien radial, kuas (lukis/hapus), dan pilih subjek otomatis (AI MediaPipe DeepLab v3, berjalan di perangkat; model ±3 MB diunduh saat pertama dipakai)
 - Potong & putar: rasio (bebas, asli, 1:1, 4:5, 3:2, 16:9, 9:16), luruskan ±45°, putar 90°, balik
 - Tahan tombol bandingkan untuk melihat foto asli
 - Histogram langsung

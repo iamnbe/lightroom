@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { EditState } from '../engine/adjustments'
 import { exportPhoto, saveOrShare, type ExportOptions } from '../engine/image'
-import { getOriginal } from '../store/db'
+import { getMaskRaster, getOriginal } from '../store/db'
 import { Slider } from './Slider'
 
 interface Props {
@@ -28,7 +28,7 @@ export function ExportSheet({ photoId, state, filename, onClose }: Props) {
     try {
       const original = await getOriginal(photoId)
       if (!original) throw new Error('File asli tidak ditemukan')
-      const blob = await exportPhoto(original, state, opts)
+      const blob = await exportPhoto(original, state, opts, getMaskRaster)
       const ext = opts.type === 'image/png' ? 'png' : 'jpg'
       const res = await saveOrShare(blob, `${filename}.${ext}`)
       if (res === 'cancelled') setMsg(null)

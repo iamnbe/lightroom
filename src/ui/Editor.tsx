@@ -17,6 +17,11 @@ import { getOriginal, getPhoto, updatePhoto, type PhotoRecord } from '../store/d
 import { ColorMixer } from './ColorMixer'
 import { CropOverlay } from './CropOverlay'
 import { CurveEditor } from './CurveEditor'
+import { MaskOverlay, type BrushSettings } from './MaskOverlay'
+import { MaskPanel } from './MaskPanel'
+import { newMask, type Mask, type MaskKind } from '../engine/masks'
+import { detectSubject } from '../engine/subject'
+import { getMaskRaster, newId, saveMaskRaster } from '../store/db'
 import { ExportSheet } from './ExportSheet'
 import { Histogram } from './Histogram'
 import { Icon } from './Icon'
@@ -25,13 +30,14 @@ import { Slider } from './Slider'
 
 const PREVIEW_EDGE = 2048
 
-type Tab = 'presets' | 'light' | 'curve' | 'color' | 'effects' | 'crop'
+type Tab = 'presets' | 'light' | 'curve' | 'color' | 'effects' | 'masks' | 'crop'
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'presets', label: 'Preset', icon: 'presets' },
   { id: 'light', label: 'Cahaya', icon: 'light' },
   { id: 'curve', label: 'Kurva', icon: 'curve' },
   { id: 'color', label: 'Warna', icon: 'color' },
   { id: 'effects', label: 'Efek', icon: 'effects' },
+  { id: 'masks', label: 'Masker', icon: 'mask' },
   { id: 'crop', label: 'Potong', icon: 'crop' },
 ]
 
@@ -62,6 +68,13 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const [histogram, setHistogram] = useState<ReturnType<Renderer['histogram']>>(null)
   const [aspect, setAspect] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [maskId, setMaskId] = useState<string | null>(null)
+  const [brush, setBrush] = useState<BrushSettings>({ size: 0.06, feather: 0.6, erase: false })
+  const [showOverlay, setShowOverlay] = useState(true)
+  const [maskBusy, setMaskBusy] = useState<string | null>(null)
+  const [maskError, setMaskError] = useState<string | null>(null)
+  const [rasterTick, setRasterTick] = useState(0)
+  const previewSource = useRef<HTMLCanvasElement | HTMLImageElement | null>(null)
   const state = hist.present
   const cropMode = tab === 'crop'
 
@@ -77,6 +90,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         const r = new Renderer(canvasRef.current!)
         const fitted = fitImage(img, Math.min(PREVIEW_EDGE, r.maxTextureSize))
         r.setImage(fitted.source, fitted.width, fitted.height)
+        previewSource.current = fitted.source
         rendererRef.current = r
         setSrcSize({ w: fitted.width, h: fitted.height })
         setPhoto(rec)
@@ -125,6 +139,8 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         c.width = pw
         c.height = ph
       }
+      const sel = tab === 'masks' && showOverlay && !comparing ? state.masks.findIndex((m) => m.id === maskId) : -1
+      r.showMask = sel
       r.render(state, { bypass: comparing, showFullFrame: cropMode })
       clearTimeout(histTimer.current)
       histTimer.current = window.setTimeout(() => {
@@ -132,7 +148,29 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         if (rr) setHistogram(rr.histogram(state))
       }, 120)
     })
-  }, [ready, state, comparing, cropMode, cssW, cssH, frame.w, frame.h])
+  }, [ready, state, comparing, cropMode, cssW, cssH, frame.w, frame.h, tab, showOverlay, maskId, rasterTick])
+
+  // ---------- subject rasters ----------
+  useEffect(() => {
+    const r = rendererRef.current
+    if (!ready || !r) return
+    const missing = state.masks.filter((m) => m.subjectKey && !r.hasSubjectRaster(m.subjectKey))
+    if (!missing.length) return
+    let cancelled = false
+    void (async () => {
+      for (const m of missing) {
+        const blob = await getMaskRaster(m.subjectKey!)
+        if (!blob || cancelled) continue
+        const img = await decodeBlob(blob)
+        if (cancelled) return
+        r.setSubjectRaster(m.subjectKey!, img)
+      }
+      if (!cancelled) setRasterTick((t) => t + 1)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [ready, state.masks])
 
   // ---------- autosave ----------
   const saveTimer = useRef(0)
@@ -155,6 +193,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
       const s = Math.min(1, 480 / Math.max(out.w, out.h))
       c.width = Math.max(1, Math.round(out.w * s))
       c.height = Math.max(1, Math.round(out.h * s))
+      r.showMask = -1
       r.render(latest.current)
       thumb = await makeThumbnail(c, c.width, c.height)
     }
@@ -174,6 +213,41 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const previewHsl = (hsl: HslBands) => setHist((h) => H.preview(h, { ...h.present, hsl }))
   const previewCurves = (curves: Curves) => setHist((h) => H.preview(h, { ...h.present, curves }))
   const applyCurves = (curves: Curves) => setHist((h) => H.apply(h, { ...h.present, curves }))
+
+  const previewMask = (m: Mask) =>
+    setHist((h) => H.preview(h, { ...h.present, masks: h.present.masks.map((x) => (x.id === m.id ? m : x)) }))
+  const applyMask = (m: Mask) =>
+    setHist((h) => H.apply(h, { ...h.present, masks: h.present.masks.map((x) => (x.id === m.id ? m : x)) }))
+  const removeMask = (id: string) => {
+    setHist((h) => H.apply(h, { ...h.present, masks: h.present.masks.filter((x) => x.id !== id) }))
+    setMaskId(null)
+  }
+  const addMask = async (kind: MaskKind) => {
+    setMaskError(null)
+    const id = newId()
+    if (kind !== 'subject') {
+      setHist((h) => H.apply(h, { ...h.present, masks: [...h.present.masks, newMask(kind, id)] }))
+      setMaskId(id)
+      return
+    }
+    const r = rendererRef.current
+    const srcImg = previewSource.current
+    if (!r || !srcImg) return
+    try {
+      setMaskBusy('Mendeteksi subjek… (pertama kali perlu mengunduh model AI ±3 MB)')
+      const raster = await detectSubject(srcImg, srcSize.w, srcSize.h)
+      const key = `${photoId}:${id}`
+      const blob = await new Promise<Blob>((res, rej) => raster.toBlob((b) => (b ? res(b) : rej(new Error('Gagal menyimpan masker'))), 'image/png'))
+      await saveMaskRaster(key, blob)
+      r.setSubjectRaster(key, raster)
+      setHist((h) => H.apply(h, { ...h.present, masks: [...h.present.masks, newMask('subject', id, { subjectKey: key })] }))
+      setMaskId(id)
+    } catch (e) {
+      setMaskError((e as Error).message || 'Gagal mendeteksi subjek')
+    } finally {
+      setMaskBusy(null)
+    }
+  }
 
   const undo = () => setHist((h) => H.undo(h))
   const redo = () => setHist((h) => H.redo(h))
@@ -225,6 +299,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const curveHist =
     histogram && ({ rgb: histogram.l, r: histogram.r, g: histogram.g, b: histogram.b } as const)
 
+  const selectedMask = state.masks.find((m) => m.id === maskId) ?? null
   const group = SLIDER_GROUPS.find((x) => x.id === tab)
   const exportName = useMemo(() => (photo?.name ?? 'foto').replace(/\.[^.]+$/, '') + '-kilau', [photo])
 
@@ -263,6 +338,19 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         {!ready && !error && <div className="stage-msg">Memuat…</div>}
         <div className="canvas-wrap" style={{ width: cssW, height: cssH, visibility: ready ? 'visible' : 'hidden' }}>
           <canvas ref={canvasRef} style={{ width: cssW, height: cssH }} />
+          {tab === 'masks' && ready && !comparing && selectedMask && (
+            <MaskOverlay
+              mask={selectedMask}
+              geometry={g}
+              src={srcSize}
+              css={{ w: cssW, h: cssH }}
+              out={outputSize(srcSize, g)}
+              brush={brush}
+              onStart={begin}
+              onChange={previewMask}
+              onEnd={end}
+            />
+          )}
           {cropMode && ready && (
             <CropOverlay
               crop={g.crop}
@@ -303,6 +391,25 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
                 onEnd={end}
               />
             ))}
+          {tab === 'masks' && (
+            <MaskPanel
+              masks={state.masks}
+              selectedId={selectedMask?.id ?? null}
+              brush={brush}
+              showOverlay={showOverlay}
+              busy={maskBusy}
+              error={maskError}
+              onSelect={setMaskId}
+              onAdd={(k) => void addMask(k)}
+              onRemove={removeMask}
+              onToggleOverlay={() => setShowOverlay((v) => !v)}
+              onBrush={setBrush}
+              onStart={begin}
+              onChange={previewMask}
+              onEnd={end}
+              onApply={applyMask}
+            />
+          )}
           {tab === 'color' && <ColorMixer hsl={state.hsl} onStart={begin} onChange={previewHsl} onEnd={end} />}
           {tab === 'curve' && (
             <CurveEditor
