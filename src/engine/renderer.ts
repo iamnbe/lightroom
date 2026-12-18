@@ -580,6 +580,8 @@ export function adjustmentUniforms(a: Adjustments) {
     uSharpen: (a.sharpening / 150) * 1.6,
     uVignette: a.vignette / 100,
     uGrain: a.grain / 100,
+    uHdr: a.hdr / 100,
+    uMono: a.mono ? 1 : 0,
   }
 }
 

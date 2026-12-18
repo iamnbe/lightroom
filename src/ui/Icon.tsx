@@ -28,6 +28,10 @@ const PATHS: Record<string, string> = {
   reset: 'M4 12a8 8 0 108-8H8M8 1L5 4l3 3',
   save: 'M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7',
   select: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  auto: 'M10 3l1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6zM18 13l.8 2.2L21 16l-2.2.8L18 19l-.8-2.2L15 16l2.2-.8z',
+  pipette: 'M14.5 4.5a2.1 2.1 0 013 3L15 10l1 1-1.5 1.5-5-5L11 6l1 1zM10 9l-6 6v3h3l6-6',
+  hdr: 'M3 7v10M3 12h5M8 7v10M11 7v10h2.5a3 3 0 003-3v-4a3 3 0 00-3-3zM19 17V7h2a2 2 0 010 4h-2l2.5 6',
+  chevron: 'M6 9l6 6 6-6',
 }
 
 export function Icon({ name, size = 22 }: { name: keyof typeof PATHS | string; size?: number }) {

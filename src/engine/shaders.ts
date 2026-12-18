@@ -113,6 +113,8 @@ uniform float uDehaze;
 uniform float uSharpen;
 uniform float uVignette;
 uniform float uGrain;
+uniform float uHdr;          // 0..1 local tone mapping strength
+uniform float uMono;         // 1 = black & white
 uniform vec2 uOutSize;      // output size in px (for grain/vignette aspect)
 uniform bool uBypass;       // show original colors (geometry still applied)
 uniform sampler2D uCurve;   // 256x1 LUT, master + per-channel tone curves
@@ -342,6 +344,22 @@ void main() {
   if (uUseLens && uLensB.w != 0.0) lin *= 1.0 + uLensB.w * dot(lp, lp) * 2.5;
   vec3 c = toGamma(lin);
 
+  // --- HDR look: compress highlights, open shadows, then bring back fine detail.
+  // Kept to small-scale detail so it never draws halos around edges.
+  if (uHdr > 0.0) {
+    float yv = dot(c, LUMA);
+    float comp = yv / (yv + 0.35) * 1.35;
+    float target = mix(yv, comp, uHdr * 0.75);
+    vec3 fine = textureLod(uSrc, uv, uTexLod + 1.0).rgb;
+    float d = dot(src - fine, LUMA) * pow(exp2(exposure), 1.0 / 2.2);
+    target += clamp(d, -0.15, 0.15) * uHdr * 1.6;
+    target = max(target, 0.0);
+    if (target < yv) c *= target / max(yv, 1e-4);
+    else c += target - yv;
+    float ty = dot(c, LUMA);
+    c = ty + (c - ty) * (1.0 + uHdr * 0.18);
+  }
+
   // --- Tone (on perceptual luminance) ---
   float y = dot(c, LUMA);
   float y0 = y;
@@ -383,6 +401,9 @@ void main() {
   // --- Tone curve, color mixer ---
   if (uUseCurve) c = applyCurve(c);
   if (uUseHsl) c = applyHsl(c);
+  // black & white after the mixer (so its luminance sliders shape the gray tones),
+  // before grading (so grading split-tones the monochrome image)
+  if (uMono > 0.5) c = vec3(clamp(dot(c, LUMA), 0.0, 1.0));
   if (uUseGrade) {
     float gy = clamp(dot(c, LUMA), 0.0, 1.0);
     float pivot = uGradeShape.x;

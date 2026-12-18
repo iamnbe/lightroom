@@ -23,6 +23,8 @@ export interface Adjustments {
   noiseLuma: number // 0..100
   noiseDetail: number // 0..100
   noiseColor: number // 0..100
+  hdr: number // 0 = off, 1..100 = strength of the HDR (local tone mapping) look
+  mono: number // 0 = color, 1 = black & white
 }
 
 export interface Crop {
@@ -84,6 +86,8 @@ export const DEFAULT_ADJUSTMENTS: Adjustments = {
   noiseLuma: 0,
   noiseDetail: 50,
   noiseColor: 0,
+  hdr: 0,
+  mono: 0,
 }
 
 export const FULL_CROP: Crop = { x: 0, y: 0, w: 1, h: 1 }
