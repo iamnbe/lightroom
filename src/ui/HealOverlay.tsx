@@ -24,13 +24,20 @@ export function HealOverlay({ lens, geometry, src, css, out, size, busy, onStrok
   const radius = ((size * long) / 2) * (css.w / out.w)
 
   const local = (e: React.PointerEvent): [number, number] => {
+    // the preview may be zoomed with a CSS transform: map back to unscaled pixels
     const r = box.current!.getBoundingClientRect()
-    return [e.clientX - r.left, e.clientY - r.top]
+    return [((e.clientX - r.left) * css.w) / r.width, ((e.clientY - r.top) * css.h) / r.height]
   }
   const toSource = (p: [number, number]) => outputToSource(p[0] / css.w, p[1] / css.h, geometry, src, lens)
 
   const down = (e: React.PointerEvent) => {
-    if (busy || active.current !== null) return
+    if (active.current !== null) {
+      // a second finger means pinch-zoom: drop the stroke instead of healing it
+      active.current = null
+      setPoints([])
+      return
+    }
+    if (busy) return
     box.current!.setPointerCapture(e.pointerId)
     active.current = e.pointerId
     const p = local(e)

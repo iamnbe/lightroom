@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 
 interface Props {
   label: string
@@ -19,14 +19,20 @@ function roundTo(v: number, step: number) {
   return Number(r.toFixed(4))
 }
 
+/** How close (CSS px) a finger must land to the thumb to grab it. */
+const GRAB_RADIUS = 26
+
 /**
- * Touch-friendly slider: drag anywhere on the row (relative movement, so a tap
- * never jumps the value). Double-tap the label to reset.
+ * Touch-friendly slider. On touch screens it only moves once the thumb itself is
+ * grabbed, so scrolling the panel up and down never changes a value by accident.
+ * Movement is relative, so grabbing never jumps the value. Double-tap the label
+ * (or the thumb) to reset.
  */
 export function Slider({ label, value, min, max, step, neutral = 0, track, format, onChange, onStart, onEnd }: Props) {
   const trackRef = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; v: number; id: number } | null>(null)
   const lastTap = useRef(0)
+  const [grabbing, setGrabbing] = useState(false)
 
   const pct = (v: number) => ((v - min) / (max - min)) * 100
   const zero = pct(Math.min(max, Math.max(min, neutral)))
@@ -34,8 +40,16 @@ export function Slider({ label, value, min, max, step, neutral = 0, track, forma
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (drag.current) return
+    if (e.pointerType !== 'mouse') {
+      const r = trackRef.current?.getBoundingClientRect()
+      if (r) {
+        const thumbX = r.left + (cur / 100) * r.width
+        if (Math.abs(e.clientX - thumbX) > GRAB_RADIUS) return // let the panel scroll
+      }
+    }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     drag.current = { x: e.clientX, v: value, id: e.pointerId }
+    setGrabbing(true)
     onStart?.()
   }
   const onPointerMove = (e: React.PointerEvent) => {
@@ -49,6 +63,7 @@ export function Slider({ label, value, min, max, step, neutral = 0, track, forma
   const onPointerUp = (e: React.PointerEvent) => {
     if (drag.current?.id !== e.pointerId) return
     drag.current = null
+    setGrabbing(false)
     onEnd?.()
   }
 
@@ -68,7 +83,7 @@ export function Slider({ label, value, min, max, step, neutral = 0, track, forma
   const hi = Math.max(zero, cur)
 
   return (
-    <div className="slider">
+    <div className={grabbing ? 'slider grabbing' : 'slider'}>
       <div className="slider-head" onClick={onLabelTap} title="Ketuk dua kali untuk reset">
         <span className={value !== neutral ? 'slider-label active' : 'slider-label'}>{label}</span>
         <span className="slider-value">{text}</span>
