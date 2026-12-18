@@ -188,3 +188,7 @@ h1, h2 { margin: 0; }
 .add-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-radius: 12px; background: var(--panel-2); font-size: 12px; }
 .btn.on { background: var(--accent); color: var(--accent-ink); }
 .library.dragging { outline: 2px dashed var(--accent); outline-offset: -8px; }
+.busy-pill { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,.7); padding: 8px 14px; border-radius: 16px; font-size: 13px; pointer-events: none; }
+.tabs { overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: 1 0 54px; }
