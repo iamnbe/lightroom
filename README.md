@@ -7,8 +7,8 @@ Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan e
 
 - Impor banyak foto sekaligus dari galeri / Files, atau seret ke jendela (desktop)
 - Format: JPEG, PNG, WebP, AVIF, GIF, BMP, HEIC/HEIF, TIFF, dan RAW kamera (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, SRW, dll.). HEIC dikonversi dengan libheif, TIFF dengan UTIF, RAW diproses dengan LibRaw (WebAssembly) memakai white balance kamera
-- Cahaya: Eksposur, Kontras, Highlight, Bayangan, Putih, Hitam
-- Warna: Suhu, Rona, Vibrance, Saturasi
+- Cahaya: tombol Auto (atur nada otomatis), sakelar HDR + kekuatan (kompresi highlight/bayangan tanpa halo), Eksposur, Kontras, Highlight, Bayangan, Putih, Hitam
+- Warna: sakelar Hitam-putih (pencampur warna mengatur nada abu-abunya, color grading jadi split-tone), white balance (Asli, Otomatis, Berawan, Teduh, Flash, Lampu pijar, Neon, Kustom) + pipet, Suhu, Rona, Vibrance, Saturasi
 - Efek: Kejelasan, Hilangkan Kabut, Vinyet, Grain
 - Detail: Tekstur, Ketajaman, Kurangi noise (luminans + detail), Noise warna. Filter tepi-sadar (edge-aware) di GPU, berjalan offline di perangkat
 - Kurva tone: RGB dan per channel (merah, hijau, biru), titik bisa ditambah/digeser/dihapus

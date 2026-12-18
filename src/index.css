@@ -223,3 +223,34 @@ h1, h2 { margin: 0; }
 .slider.grabbing .slider-thumb { transform: scale(1.35); box-shadow: 0 0 0 6px rgba(243,181,74,.18), 0 2px 8px rgba(0,0,0,.5); }
 .slider.grabbing .slider-value { color: var(--accent); }
 .slider-fill { transition: background .15s; }
+
+/* ---------- toggles / tool rows ---------- */
+.tool-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 0 10px; }
+.toggle { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; padding: 4px 0; }
+.toggle-track { position: relative; width: 42px; height: 26px; border-radius: 13px; background: #3a3f46; transition: background .2s; flex: none; }
+.toggle-knob { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: transform .22s cubic-bezier(.3,1.4,.5,1); }
+.toggle.on .toggle-track { background: var(--accent); }
+.toggle.on .toggle-knob { transform: translateX(16px); }
+.toggle.on .toggle-label { color: var(--text); font-weight: 600; }
+.toggle-label { color: #c4c9d0; }
+.pill-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; font-size: 14px; font-weight: 600;
+  background: linear-gradient(135deg, rgba(243,181,74,.22), rgba(200,107,250,.18)); border: 1px solid rgba(243,181,74,.35); color: var(--text);
+  transition: transform .12s ease;
+}
+.pill-btn:active { transform: scale(.95); }
+.wb-row { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+.wb-label { font-size: 13px; color: #c4c9d0; }
+.select { position: relative; flex: 1; display: flex; align-items: center; }
+.select select {
+  appearance: none; -webkit-appearance: none; width: 100%; background: var(--panel-2); color: var(--text); border: 0;
+  border-radius: 10px; padding: 8px 30px 8px 12px; font: inherit; font-size: 14px;
+}
+.select svg { position: absolute; right: 9px; pointer-events: none; color: var(--muted); }
+.icon-btn.square { width: 38px; height: 38px; border-radius: 10px; background: var(--panel-2); display: grid; place-items: center; flex: none; }
+.icon-btn.square.on { background: var(--accent); color: var(--accent-ink); }
+.pick-overlay { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.pick-hint {
+  position: absolute; left: 50%; top: 10px; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
+  background: rgba(20,22,25,.8); padding: 6px 12px; border-radius: 999px; font-size: 12px;
+}

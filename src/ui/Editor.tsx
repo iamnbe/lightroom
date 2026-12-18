@@ -8,7 +8,7 @@ import {
   type EditState,
   type Geometry,
 } from '../engine/adjustments'
-import { clampCrop, cropForAspect, fitCropToStraighten, orientedSize, outputSize, type Size } from '../engine/geometry'
+import { clampCrop, cropForAspect, fitCropToStraighten, orientedSize, outputSize, outputToSource, type Size } from '../engine/geometry'
 import * as H from '../engine/history'
 import { decodeBlob, fitImage, makeThumbnail } from '../engine/image'
 import { defaultCurves, defaultGrading, defaultHsl, type ColorGrading, type Curves, type HslBands } from '../engine/color'
@@ -33,6 +33,8 @@ import { Icon } from './Icon'
 import { PresetsPanel } from './PresetsPanel'
 import { Slider } from './Slider'
 import { useZoom } from './useZoom'
+import { Toggle } from './Toggle'
+import { WB_PRESETS, autoTone, autoWhiteBalance, neutralizeColor, sampleAt, samplePixels } from '../engine/auto'
 
 const PREVIEW_EDGE = 2048
 
@@ -87,6 +89,9 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const [healBusy, setHealBusy] = useState(false)
   const [healError, setHealError] = useState<string | null>(null)
   const previewSource = useRef<HTMLCanvasElement | HTMLImageElement | null>(null)
+  const analysis = useRef<ImageData | null>(null)
+  const [picking, setPicking] = useState(false)
+  const [lastAutoWb, setLastAutoWb] = useState<string | null>(null)
   const state = hist.present
   const cropMode = tab === 'crop'
 
@@ -273,6 +278,42 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const end = () => setHist((h) => H.endGesture(h, equalState))
   const previewAdj = (key: AdjustmentKey, v: number) =>
     setHist((h) => H.preview(h, { ...h.present, adjustments: { ...h.present.adjustments, [key]: v } }))
+  const applyAdj = (patch: Partial<typeof state.adjustments>) =>
+    setHist((h) => H.apply(h, { ...h.present, adjustments: { ...h.present.adjustments, ...patch } }))
+  const pixels = () => {
+    if (!analysis.current && previewSource.current) analysis.current = samplePixels(previewSource.current)
+    return analysis.current
+  }
+  const runAuto = () => {
+    const px = pixels()
+    if (px) applyAdj(autoTone(px))
+  }
+  const setWbPreset = (id: string) => {
+    if (id === 'auto') {
+      const px = pixels()
+      if (!px) return
+      const wb = autoWhiteBalance(px)
+      setLastAutoWb(`${wb.temperature},${wb.tint}`)
+      applyAdj(wb)
+      return
+    }
+    const p = WB_PRESETS.find((x) => x.id === id)
+    if (p) applyAdj({ temperature: p.temperature, tint: p.tint })
+  }
+  const pickWhite = (e: React.PointerEvent<HTMLDivElement>) => {
+    const src = previewSource.current
+    if (!src) return
+    const r = e.currentTarget.getBoundingClientRect()
+    const [u, v] = outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, state.geometry, srcSize, state.lens)
+    if (u < 0 || v < 0 || u > 1 || v > 1) return
+    const [cr, cg, cb] = sampleAt(src, u, v)
+    applyAdj(neutralizeColor(cr, cg, cb))
+    setPicking(false)
+  }
+  const a = state.adjustments
+  const wbKey = `${a.temperature},${a.tint}`
+  const wbValue =
+    WB_PRESETS.find((p) => p.temperature === a.temperature && p.tint === a.tint)?.id ?? (wbKey === lastAutoWb ? 'auto' : 'custom')
   const previewGeom = (g: Partial<Geometry>) =>
     setHist((h) => H.preview(h, { ...h.present, geometry: { ...h.present.geometry, ...g } }))
   const applyGeom = (g: Partial<Geometry>) =>
@@ -360,7 +401,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     setHist((h) =>
       H.apply(h, {
         ...h.present,
-        adjustments: { ...p.adjustments },
+        adjustments: { ...DEFAULT_ADJUSTMENTS, ...p.adjustments },
         hsl: structuredClone(p.hsl ?? defaultHsl()),
         curves: structuredClone(p.curves ?? defaultCurves()),
         grading: structuredClone(p.grading ?? defaultGrading()),
@@ -430,6 +471,11 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
               onEnd={end}
             />
           )}
+          {picking && ready && (
+            <div className="pick-overlay" onPointerUp={pickWhite}>
+              <div className="pick-hint">Ketuk area yang seharusnya putih atau abu-abu</div>
+            </div>
+          )}
           {tab === 'heal' && ready && !comparing && (
             <HealOverlay
               lens={state.lens}
@@ -471,10 +517,54 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
       <div className="panel">
         <div className="panel-body">
           {tab === 'presets' && <PresetsPanel current={state} onApply={applyPreset} builtIn={BUILT_IN_PRESETS} />}
+          {tab === 'light' && (
+            <>
+              <div className="tool-row">
+                <button className="pill-btn" onClick={runAuto} disabled={!ready}>
+                  <Icon name="auto" size={18} /> Auto
+                </button>
+                <Toggle label="HDR" on={a.hdr > 0} onChange={(on) => applyAdj({ hdr: on ? 60 : 0 })} />
+              </div>
+              {a.hdr > 0 && (
+                <Slider label="Kekuatan HDR" value={a.hdr} min={1} max={100} step={1} neutral={60} onStart={begin} onChange={(v) => previewAdj('hdr', v)} onEnd={end} />
+              )}
+            </>
+          )}
+          {tab === 'color' && (
+            <>
+              <div className="tool-row">
+                <Toggle label="Hitam-putih" on={a.mono > 0} onChange={(on) => applyAdj({ mono: on ? 1 : 0 })} />
+              </div>
+              <div className="wb-row">
+                <span className="wb-label">White balance</span>
+                <label className="select">
+                  <select value={wbValue} onChange={(e) => setWbPreset(e.target.value)} aria-label="Preset white balance">
+                    <option value="asis">Asli</option>
+                    <option value="auto">Otomatis</option>
+                    {WB_PRESETS.filter((p) => p.id !== 'asis').map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                    {wbValue === 'custom' && <option value="custom">Kustom</option>}
+                  </select>
+                  <Icon name="chevron" size={16} />
+                </label>
+                <button
+                  className={picking ? 'icon-btn square on' : 'icon-btn square'}
+                  onClick={() => setPicking((p) => !p)}
+                  aria-label="Pipet white balance"
+                  title="Pipet: ketuk area netral di foto"
+                >
+                  <Icon name="pipette" size={20} />
+                </button>
+              </div>
+            </>
+          )}
           {groups.map((grp, gi) => (
             <div key={grp.id}>
               {groups.length > 1 && <div className="section-label" style={gi === 0 ? { marginTop: 4 } : undefined}>{grp.label}</div>}
-              {grp.sliders.map((s) => (
+              {grp.sliders.filter((s) => !(a.mono && (s.key === 'vibrance' || s.key === 'saturation'))).map((s) => (
               <Slider
                 key={s.key}
                 label={s.label}
@@ -645,7 +735,10 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         </div>
         <nav className="tabs">
           {TABS.map((t) => (
-            <button key={t.id} className={tab === t.id ? 'tab on' : 'tab'} onClick={() => setTab(t.id)}>
+            <button key={t.id} className={tab === t.id ? 'tab on' : 'tab'} onClick={() => {
+              setTab(t.id)
+              setPicking(false)
+            }}>
               <Icon name={t.icon} size={20} />
               <span>{t.label}</span>
             </button>
