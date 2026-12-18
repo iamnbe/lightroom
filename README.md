@@ -16,6 +16,7 @@ Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan e
 - Color grading: roda warna untuk bayangan, midtone, highlight, dan global, plus pembauran dan keseimbangan
 - Hapus objek/healing: sapu area, lalu diisi otomatis (PatchMatch multi-skala di Web Worker), tetap non-destruktif dan bisa diurungkan
 - Masker (maks. 4 per foto) dengan penyesuaian lokal: gradien linear, gradien radial, kuas (lukis/hapus), dan pilih subjek otomatis (AI MediaPipe DeepLab v3, berjalan di perangkat; model ±3 MB diunduh saat pertama dipakai)
+- Koreksi lensa dan perspektif: distorsi, aberasi kromatik (merah/sian, biru/kuning), vinyet lensa, perspektif vertikal/horizontal, putar, rasio aspek, skala
 - Potong & putar: rasio (bebas, asli, 1:1, 4:5, 3:2, 16:9, 9:16), luruskan ±45°, putar 90°, balik
 - Tahan tombol bandingkan untuk melihat foto asli
 - Histogram langsung

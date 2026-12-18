@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react'
 import type { Geometry } from '../engine/adjustments'
+import type { LensCorrection } from '../engine/lens'
 import { outputToSource, sourceToOutput, type Size } from '../engine/geometry'
 
 interface Props {
+  lens: LensCorrection
   geometry: Geometry
   src: Size
   css: Size
@@ -13,7 +15,7 @@ interface Props {
 }
 
 /** Paint over something to remove it. The stroke is shown in red until it is filled. */
-export function HealOverlay({ geometry, src, css, out, size, busy, onStroke }: Props) {
+export function HealOverlay({ lens, geometry, src, css, out, size, busy, onStroke }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const [points, setPoints] = useState<number[]>([])
   const [cursor, setCursor] = useState<[number, number] | null>(null)
@@ -25,7 +27,7 @@ export function HealOverlay({ geometry, src, css, out, size, busy, onStroke }: P
     const r = box.current!.getBoundingClientRect()
     return [e.clientX - r.left, e.clientY - r.top]
   }
-  const toSource = (p: [number, number]) => outputToSource(p[0] / css.w, p[1] / css.h, geometry, src)
+  const toSource = (p: [number, number]) => outputToSource(p[0] / css.w, p[1] / css.h, geometry, src, lens)
 
   const down = (e: React.PointerEvent) => {
     if (busy || active.current !== null) return
@@ -50,7 +52,7 @@ export function HealOverlay({ geometry, src, css, out, size, busy, onStroke }: P
 
   const path = []
   for (let i = 0; i < points.length; i += 2) {
-    const [u, v] = sourceToOutput(points[i], points[i + 1], geometry, src)
+    const [u, v] = sourceToOutput(points[i], points[i + 1], geometry, src, lens)
     path.push(`${i ? 'L' : 'M'}${(u * css.w).toFixed(1)} ${(v * css.h).toFixed(1)}`)
   }
 
