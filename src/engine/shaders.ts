@@ -64,6 +64,10 @@ uniform float uVignette;
 uniform float uGrain;
 uniform vec2 uOutSize;      // output size in px (for grain/vignette aspect)
 uniform bool uBypass;       // show original colors (geometry still applied)
+uniform sampler2D uCurve;   // 256x1 LUT, master + per-channel tone curves
+uniform bool uUseCurve;
+uniform vec3 uHsl[8];       // per band: hue shift (deg), saturation, luminance (-1..1)
+uniform bool uUseHsl;
 
 out vec4 outColor;
 
@@ -84,6 +88,52 @@ float hash(vec2 p) {
   p = fract(p * vec2(443.897, 441.423));
   p += dot(p, p.yx + 19.19);
   return fract((p.x + p.y) * p.x);
+}
+
+const float BAND_HUES[9] = float[9](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0, 360.0);
+
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+
+/** Color mixer: blend the two hue bands around this pixel's hue. */
+vec3 applyHsl(vec3 c) {
+  vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
+  float hue = hsv.x * 360.0;
+  vec3 adj = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float a = BAND_HUES[i];
+    float b = BAND_HUES[i + 1];
+    if (hue >= a && hue < b) {
+      float t = (hue - a) / (b - a);
+      t = t * t * (3.0 - 2.0 * t);
+      adj = mix(uHsl[i], uHsl[(i + 1) % 8], t);
+    }
+  }
+  // neutral grays have no hue; fade the effect in with saturation
+  float w = smoothstep(0.02, 0.25, hsv.y);
+  hsv.x = fract(hsv.x + adj.x * w / 360.0 + 1.0);
+  hsv.y = clamp(hsv.y * (1.0 + adj.y * w), 0.0, 1.0);
+  vec3 o = hsv2rgb(hsv); // HSV value is kept, so a hue shift doesn't turn colors muddy
+  // luminance: darken by scaling, brighten toward white
+  float l = adj.z * w;
+  if (l < 0.0) o *= 1.0 + l * 0.6;
+  else o += (1.0 - o) * l * 0.45;
+  return o;
+}
+
+vec3 applyCurve(vec3 c) {
+  vec3 t = clamp(c, 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
+  return vec3(texture(uCurve, vec2(t.r, 0.5)).r, texture(uCurve, vec2(t.g, 0.5)).g, texture(uCurve, vec2(t.b, 0.5)).b);
 }
 
 float levels(float y, float bp, float wp) { return (y - bp) / max(wp - bp, 1e-4); }
@@ -166,6 +216,10 @@ void main() {
   // re-apply luminance change to color
   if (y < y0) c *= y / max(y0, 1e-4);
   else c += (y - y0);
+
+  // --- Tone curve, color mixer ---
+  if (uUseCurve) c = applyCurve(c);
+  if (uUseHsl) c = applyHsl(c);
 
   // --- Saturation / vibrance ---
   float yy = dot(c, LUMA);

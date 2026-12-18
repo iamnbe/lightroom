@@ -1,3 +1,5 @@
+import { defaultCurves, defaultHsl, type Curves, type HslBands } from './color'
+
 /** All tonal and color adjustments. Every value is 0 when neutral. */
 export interface Adjustments {
   exposure: number // -5..5 EV
@@ -34,6 +36,8 @@ export interface Geometry {
 
 export interface EditState {
   adjustments: Adjustments
+  hsl: HslBands
+  curves: Curves
   geometry: Geometry
 }
 
@@ -69,6 +73,8 @@ export const DEFAULT_GEOMETRY: Geometry = {
 export function defaultEditState(): EditState {
   return {
     adjustments: { ...DEFAULT_ADJUSTMENTS },
+    hsl: defaultHsl(),
+    curves: defaultCurves(),
     geometry: { ...DEFAULT_GEOMETRY, crop: { ...FULL_CROP } },
   }
 }
@@ -141,12 +147,8 @@ export const SLIDER_GROUPS: SliderGroup[] = [
       { key: 'dehaze', label: 'Hilangkan Kabut', min: -100, max: 100, step: 1 },
       { key: 'vignette', label: 'Vinyet', min: -100, max: 100, step: 1 },
       { key: 'grain', label: 'Grain', min: 0, max: 100, step: 1 },
+      { key: 'sharpening', label: 'Ketajaman', min: 0, max: 150, step: 1 },
     ],
-  },
-  {
-    id: 'detail',
-    label: 'Detail',
-    sliders: [{ key: 'sharpening', label: 'Ketajaman', min: 0, max: 150, step: 1 }],
   },
 ]
 
@@ -162,6 +164,10 @@ export function normalizeEditState(e: Partial<EditState> | undefined): EditState
   if (!e) return d
   return {
     adjustments: { ...d.adjustments, ...e.adjustments },
+    hsl: Object.fromEntries(
+      Object.entries(d.hsl).map(([k, v]) => [k, { ...v, ...e.hsl?.[k as keyof HslBands] }]),
+    ) as HslBands,
+    curves: { ...d.curves, ...e.curves },
     geometry: {
       ...d.geometry,
       ...e.geometry,

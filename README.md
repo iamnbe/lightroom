@@ -3,13 +3,15 @@
 Editor foto non-destruktif yang berjalan di browser dan bisa dipasang di iPhone sebagai aplikasi (PWA).
 Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan editan disimpan di perangkat (IndexedDB).
 
-## Fitur (Fase 1)
+## Fitur
 
 - Impor banyak foto sekaligus dari galeri / Files
 - Cahaya: Eksposur, Kontras, Highlight, Bayangan, Putih, Hitam
 - Warna: Suhu, Rona, Vibrance, Saturasi
 - Efek: Kejelasan, Hilangkan Kabut, Vinyet, Grain
 - Detail: Ketajaman
+- Kurva tone: RGB dan per channel (merah, hijau, biru), titik bisa ditambah/digeser/dihapus
+- Pencampur warna (HSL): hue, saturasi, luminans untuk 8 warna
 - Potong & putar: rasio (bebas, asli, 1:1, 4:5, 3:2, 16:9, 9:16), luruskan ±45°, putar 90°, balik
 - Tahan tombol bandingkan untuk melihat foto asli
 - Histogram langsung

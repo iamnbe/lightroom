@@ -1,4 +1,5 @@
 import type { Adjustments, EditState } from './adjustments'
+import { buildCurveLut, COLOR_BANDS, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
 import { orientedSize, type Size } from './geometry'
 import { BLUR_FRAG, COPY_FRAG, DEVELOP_FRAG, VERT } from './shaders'
 
@@ -35,6 +36,8 @@ export class Renderer {
   private blurA: Target | null = null
   private blurB: Target | null = null
   private histTarget: Target | null = null
+  private curveTex: WebGLTexture | null = null
+  private curveKey = ''
   srcSize: Size = { w: 1, h: 1 }
 
   readonly canvas: HTMLCanvasElement | OffscreenCanvas
@@ -192,6 +195,41 @@ export class Renderer {
     gl.uniform2f(this.u(p, 'uOutSize'), outW, outH)
     gl.uniform1i(this.u(p, 'uBypass'), opts.bypass ? 1 : 0)
     setAdjustmentUniforms(gl, (n) => this.u(p, n), a)
+
+    const useCurve = !isCurvesNeutral(state.curves)
+    gl.uniform1i(this.u(p, 'uUseCurve'), useCurve ? 1 : 0)
+    const curveTex = this.updateCurve(state.curves)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, curveTex)
+    gl.uniform1i(this.u(p, 'uCurve'), 2)
+    gl.activeTexture(gl.TEXTURE0)
+
+    const useHsl = !isHslNeutral(state.hsl)
+    gl.uniform1i(this.u(p, 'uUseHsl'), useHsl ? 1 : 0)
+    if (useHsl) gl.uniform3fv(this.u(p, 'uHsl'), hslUniform(state.hsl))
+  }
+
+  /** Re-upload the curve lookup table only when the curves change. */
+  private updateCurve(c: Curves): WebGLTexture {
+    const gl = this.gl
+    const key = JSON.stringify(c)
+    if (this.curveTex && key === this.curveKey) return this.curveTex
+    // use unit 2 so creating/uploading never disturbs the photo bound to unit 0
+    gl.activeTexture(gl.TEXTURE2)
+    if (!this.curveTex) {
+      this.curveTex = gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, this.curveTex)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.curveTex)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, buildCurveLut(c))
+    gl.activeTexture(gl.TEXTURE0)
+    this.curveKey = key
+    return this.curveTex
   }
 
   /** Render the edited photo into the canvas at its current pixel size. */
@@ -202,8 +240,8 @@ export class Renderer {
     const h = this.canvas.height
     gl.useProgram(this.develop.prog)
     gl.uniform1i(this.u(this.develop, 'uFlipY'), 1)
-    this.bindSources()
     this.setDevelopUniforms(state, opts, w, h)
+    this.bindSources()
     this.drawTo(null, w, h)
   }
 
@@ -235,8 +273,8 @@ export class Renderer {
     }
     gl.useProgram(this.develop.prog)
     gl.uniform1i(this.u(this.develop, 'uFlipY'), 0)
-    this.bindSources()
     this.setDevelopUniforms(state, {}, w, h)
+    this.bindSources()
     this.drawTo(this.histTarget, w, h)
     const px = new Uint8Array(w * h * 4)
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px)
@@ -258,11 +296,23 @@ export class Renderer {
   dispose() {
     const gl = this.gl
     if (this.src) gl.deleteTexture(this.src)
+    if (this.curveTex) gl.deleteTexture(this.curveTex)
     this.freeTarget(this.blurA)
     this.freeTarget(this.blurB)
     this.freeTarget(this.histTarget)
     gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
+}
+
+/** Flatten color mixer values into the shader's vec3[8] (hue in degrees). */
+export function hslUniform(h: HslBands): Float32Array {
+  const out = new Float32Array(24)
+  COLOR_BANDS.forEach((b, i) => {
+    out[i * 3] = (h[b].hue / 100) * 30
+    out[i * 3 + 1] = h[b].sat / 100
+    out[i * 3 + 2] = h[b].lum / 100
+  })
+  return out
 }
 
 /** Convert slider values to shader-friendly uniforms. */
