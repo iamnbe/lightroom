@@ -1,5 +1,5 @@
 import { DEFAULT_ADJUSTMENTS, type Adjustments } from './adjustments'
-import { defaultCurves, defaultHsl, type Curves, type HslBands, type HslValue } from './color'
+import { defaultCurves, defaultGrading, defaultHsl, type ColorGrading, type Curves, type HslBands, type HslValue } from './color'
 
 export interface Preset {
   id: string
@@ -8,12 +8,14 @@ export interface Preset {
   /** Missing in presets saved before the color mixer existed. */
   hsl?: HslBands
   curves?: Curves
+  grading?: ColorGrading
   builtIn?: boolean
 }
 
 interface Extra {
   hsl?: Partial<Record<keyof HslBands, Partial<HslValue>>>
   curves?: Partial<Curves>
+  grading?: Partial<ColorGrading>
 }
 
 const p = (id: string, name: string, a: Partial<Adjustments>, extra: Extra = {}): Preset => {
@@ -26,6 +28,7 @@ const p = (id: string, name: string, a: Partial<Adjustments>, extra: Extra = {})
     adjustments: { ...DEFAULT_ADJUSTMENTS, ...a },
     hsl,
     curves: { ...defaultCurves(), ...extra.curves },
+    grading: { ...defaultGrading(), ...extra.grading },
   }
 }
 
@@ -41,6 +44,9 @@ export const BUILT_IN_PRESETS: Preset[] = [
   p('teal-orange', 'Teal & Oranye', { contrast: 15, vibrance: 15 }, {
     hsl: { orange: { sat: 20, lum: 10 }, yellow: { hue: -30, sat: -20 }, aqua: { hue: 20, sat: 25 }, blue: { hue: -25, sat: 15, lum: -15 }, green: { hue: 60, sat: -40 } },
     curves: { b: pts(0, 0.08, 0.5, 0.5, 1, 0.94) },
+  }),
+  p('cinematic', 'Sinematik', { contrast: 12, highlights: -20, vibrance: -10 }, {
+    grading: { shadows: { hue: 195, sat: 35, lum: -5 }, highlights: { hue: 35, sat: 30, lum: 0 }, midtones: { hue: 30, sat: 8, lum: 0 }, blending: 60, balance: 10 },
   }),
   p('green-soft', 'Hijau Lembut', { contrast: -5, shadows: 15 }, {
     hsl: { green: { hue: -20, sat: -45, lum: 15 }, yellow: { hue: -15, sat: -20 }, blue: { sat: -20 } },

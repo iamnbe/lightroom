@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { DEFAULT_ADJUSTMENTS, type EditState } from '../engine/adjustments'
-import { defaultCurves, defaultHsl } from '../engine/color'
+import { defaultCurves, defaultGrading, defaultHsl } from '../engine/color'
 import type { Preset } from '../engine/presets'
 import { deleteUserPreset, listUserPresets, newId, saveUserPreset } from '../store/db'
 import { Icon } from './Icon'
@@ -11,8 +11,8 @@ interface Props {
   onApply: (p: Preset) => void
 }
 
-const look = (p: Pick<Preset, 'adjustments' | 'hsl' | 'curves'>) =>
-  JSON.stringify([p.adjustments, p.hsl ?? defaultHsl(), p.curves ?? defaultCurves()])
+const look = (p: Pick<Preset, 'adjustments' | 'hsl' | 'curves' | 'grading'>) =>
+  JSON.stringify([p.adjustments, p.hsl ?? defaultHsl(), p.curves ?? defaultCurves(), p.grading ?? defaultGrading()])
 
 export function PresetsPanel({ current, builtIn, onApply }: Props) {
   const [mine, setMine] = useState<Preset[]>([])
@@ -25,7 +25,7 @@ export function PresetsPanel({ current, builtIn, onApply }: Props) {
   const saveCurrent = async () => {
     const name = window.prompt('Nama preset:', `Preset ${mine.length + 1}`)
     if (!name?.trim()) return
-    const p: Preset = { id: newId(), name: name.trim(), adjustments: { ...current.adjustments }, hsl: structuredClone(current.hsl), curves: structuredClone(current.curves) }
+    const p: Preset = { id: newId(), name: name.trim(), adjustments: { ...current.adjustments }, hsl: structuredClone(current.hsl), curves: structuredClone(current.curves), grading: structuredClone(current.grading) }
     await saveUserPreset(p)
     setMine(await listUserPresets())
   }

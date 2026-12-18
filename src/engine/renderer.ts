@@ -1,6 +1,6 @@
 import type { Adjustments, EditState, HealPatch } from './adjustments'
 import { MAX_MASKS, rasterizeStrokes, strokesSignature, type Mask } from './masks'
-import { buildCurveLut, COLOR_BANDS, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
+import { buildCurveLut, COLOR_BANDS, GRADE_ZONES, hueTint, isGradingNeutral, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
 import { orientedSize, type Size } from './geometry'
 import { BLUR_FRAG, COPY_FRAG, DEVELOP_FRAG, VERT } from './shaders'
 
@@ -264,6 +264,20 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
 
     this.setMaskUniforms(state.masks)
+
+    const useGrade = !isGradingNeutral(state.grading)
+    gl.uniform1i(this.u(p, 'uUseGrade'), useGrade ? 1 : 0)
+    if (useGrade) {
+      const gr = state.grading
+      const arr = new Float32Array(16)
+      GRADE_ZONES.forEach((z, i) => {
+        const t = hueTint(gr[z].hue)
+        const s = gr[z].sat / 100
+        arr.set([t[0] * s, t[1] * s, t[2] * s, gr[z].lum / 100], i * 4)
+      })
+      gl.uniform4fv(this.u(p, 'uGrade'), arr)
+      gl.uniform2f(this.u(p, 'uGradeShape'), 0.5 + (gr.balance / 100) * 0.25, 0.1 + (gr.blending / 100) * 0.4)
+    }
 
     const useHsl = !isHslNeutral(state.hsl)
     gl.uniform1i(this.u(p, 'uUseHsl'), useHsl ? 1 : 0)

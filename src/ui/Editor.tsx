@@ -10,11 +10,12 @@ import {
 import { clampCrop, cropForAspect, fitCropToStraighten, orientedSize, outputSize, type Size } from '../engine/geometry'
 import * as H from '../engine/history'
 import { decodeBlob, fitImage, makeThumbnail } from '../engine/image'
-import { defaultCurves, defaultHsl, type Curves, type HslBands } from '../engine/color'
+import { defaultCurves, defaultGrading, defaultHsl, type ColorGrading, type Curves, type HslBands } from '../engine/color'
 import { BUILT_IN_PRESETS, type Preset } from '../engine/presets'
 import { Renderer } from '../engine/renderer'
 import { getOriginal, getPhoto, updatePhoto, type PhotoRecord } from '../store/db'
 import { ColorMixer } from './ColorMixer'
+import { ColorGradingPanel } from './ColorGradingPanel'
 import { CropOverlay } from './CropOverlay'
 import { CurveEditor } from './CurveEditor'
 import { MaskOverlay, type BrushSettings } from './MaskOverlay'
@@ -77,6 +78,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const [maskBusy, setMaskBusy] = useState<string | null>(null)
   const [maskError, setMaskError] = useState<string | null>(null)
   const [rasterTick, setRasterTick] = useState(0)
+  const [colorView, setColorView] = useState<'mixer' | 'grading'>('mixer')
   const [healSize, setHealSize] = useState(0.05)
   const [healBusy, setHealBusy] = useState(false)
   const [healError, setHealError] = useState<string | null>(null)
@@ -260,6 +262,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const applyGeom = (g: Partial<Geometry>) =>
     setHist((h) => H.apply(h, { ...h.present, geometry: { ...h.present.geometry, ...g } }))
   const previewHsl = (hsl: HslBands) => setHist((h) => H.preview(h, { ...h.present, hsl }))
+  const previewGrading = (grading: ColorGrading) => setHist((h) => H.preview(h, { ...h.present, grading }))
   const previewCurves = (curves: Curves) => setHist((h) => H.preview(h, { ...h.present, curves }))
   const applyCurves = (curves: Curves) => setHist((h) => H.apply(h, { ...h.present, curves }))
 
@@ -343,6 +346,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         adjustments: { ...p.adjustments },
         hsl: structuredClone(p.hsl ?? defaultHsl()),
         curves: structuredClone(p.curves ?? defaultCurves()),
+        grading: structuredClone(p.grading ?? defaultGrading()),
       }),
     )
   const curveHist =
@@ -485,7 +489,23 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
               <p className="hint">Untuk objek besar, sapu sedikit demi sedikit. Pakai Urungkan untuk membatalkan sapuan terakhir.</p>
             </div>
           )}
-          {tab === 'color' && <ColorMixer hsl={state.hsl} onStart={begin} onChange={previewHsl} onEnd={end} />}
+          {tab === 'color' && (
+            <>
+              <div className="seg" style={{ marginTop: 12 }}>
+                <button className={colorView === 'mixer' ? 'on' : ''} onClick={() => setColorView('mixer')}>
+                  Pencampur warna
+                </button>
+                <button className={colorView === 'grading' ? 'on' : ''} onClick={() => setColorView('grading')}>
+                  Color grading
+                </button>
+              </div>
+              {colorView === 'mixer' ? (
+                <ColorMixer hsl={state.hsl} onStart={begin} onChange={previewHsl} onEnd={end} />
+              ) : (
+                <ColorGradingPanel grading={state.grading} onStart={begin} onChange={previewGrading} onEnd={end} />
+              )}
+            </>
+          )}
           {tab === 'curve' && (
             <CurveEditor
               curves={state.curves}
