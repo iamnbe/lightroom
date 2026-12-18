@@ -32,6 +32,7 @@ const PATHS: Record<string, string> = {
   pipette: 'M14.5 4.5a2.1 2.1 0 013 3L15 10l1 1-1.5 1.5-5-5L11 6l1 1zM10 9l-6 6v3h3l6-6',
   hdr: 'M3 7v10M3 12h5M8 7v10M11 7v10h2.5a3 3 0 003-3v-4a3 3 0 00-3-3zM19 17V7h2a2 2 0 010 4h-2l2.5 6',
   chevron: 'M6 9l6 6 6-6',
+  blur: 'M12 3c3.5 4.2 6 7.6 6 11a6 6 0 01-12 0c0-3.4 2.5-6.8 6-11zM9 15a3 3 0 003 3',
 }
 
 export function Icon({ name, size = 22 }: { name: keyof typeof PATHS | string; size?: number }) {

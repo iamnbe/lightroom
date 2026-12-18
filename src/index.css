@@ -254,3 +254,15 @@ h1, h2 { margin: 0; }
   position: absolute; left: 50%; top: 10px; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
   background: rgba(20,22,25,.8); padding: 6px 12px; border-radius: 999px; font-size: 12px;
 }
+
+/* ---------- lens blur ---------- */
+.focus-overlay { cursor: crosshair; }
+.focus-overlay svg { pointer-events: none; }
+.shape-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 4px; }
+.shape {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 8px; border-radius: 12px;
+  background: var(--panel-2); font-size: 11px; color: var(--muted); border: 1px solid transparent; transition: all .15s;
+}
+.shape svg { fill: rgba(255,255,255,.75); }
+.shape.on { border-color: var(--accent); color: var(--text); background: #2b2620; }
+.shape.on svg { fill: var(--accent); }

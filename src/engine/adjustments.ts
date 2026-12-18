@@ -1,4 +1,5 @@
 import { DEFAULT_LENS, type LensCorrection } from './lens'
+import { DEFAULT_LENS_BLUR, type LensBlur } from './lensblur'
 import { normalizeMask, type Mask } from './masks'
 import { defaultCurves, defaultGrading, defaultHsl, type ColorGrading, type Curves, type HslBands } from './color'
 
@@ -25,6 +26,9 @@ export interface Adjustments {
   noiseColor: number // 0..100
   hdr: number // 0 = off, 1..100 = strength of the HDR (local tone mapping) look
   mono: number // 0 = color, 1 = black & white
+  glow: number // 0..100
+  glowRange: number // 0..100: how much of the image glows (lower threshold)
+  glowSpread: number // 0..100: size of the glow
 }
 
 export interface Crop {
@@ -61,6 +65,7 @@ export interface EditState {
   masks: Mask[]
   heals: HealPatch[]
   lens: LensCorrection
+  lensBlur: LensBlur
   geometry: Geometry
 }
 
@@ -88,6 +93,9 @@ export const DEFAULT_ADJUSTMENTS: Adjustments = {
   noiseColor: 0,
   hdr: 0,
   mono: 0,
+  glow: 0,
+  glowRange: 50,
+  glowSpread: 50,
 }
 
 export const FULL_CROP: Crop = { x: 0, y: 0, w: 1, h: 1 }
@@ -108,6 +116,7 @@ export function defaultEditState(): EditState {
     masks: [],
     heals: [],
     lens: { ...DEFAULT_LENS },
+    lensBlur: { ...DEFAULT_LENS_BLUR },
     geometry: { ...DEFAULT_GEOMETRY, crop: { ...FULL_CROP } },
   }
 }
@@ -183,6 +192,15 @@ export const SLIDER_GROUPS: SliderGroup[] = [
     ],
   },
   {
+    id: 'glow',
+    label: 'Glow',
+    sliders: [
+      { key: 'glow', label: 'Glow', min: 0, max: 100, step: 1 },
+      { key: 'glowRange', label: 'Jangkauan', min: 0, max: 100, step: 1 },
+      { key: 'glowSpread', label: 'Sebaran', min: 0, max: 100, step: 1 },
+    ],
+  },
+  {
     id: 'detail',
     label: 'Detail',
     sliders: [
@@ -222,6 +240,7 @@ export function normalizeEditState(e: Partial<EditState> | undefined): EditState
     masks: (e.masks ?? []).map(normalizeMask),
     heals: e.heals ?? [],
     lens: { ...DEFAULT_LENS, ...e.lens },
+    lensBlur: { ...DEFAULT_LENS_BLUR, ...e.lensBlur },
     geometry: {
       ...d.geometry,
       ...e.geometry,
