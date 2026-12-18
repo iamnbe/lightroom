@@ -3,7 +3,8 @@ import { isLensNeutral, lensParams } from './lens'
 import { MAX_MASKS, rasterizeStrokes, strokesSignature, type Mask } from './masks'
 import { buildCurveLut, COLOR_BANDS, GRADE_ZONES, hueTint, isGradingNeutral, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
 import { orientedSize, type Size } from './geometry'
-import { BLUR_FRAG, COPY_FRAG, DENOISE_FRAG, DEVELOP_FRAG, VERT } from './shaders'
+import { BLUR_FRAG, COPY_FRAG, DENOISE_FRAG, DEVELOP_FRAG, GLOW_FRAG, VERT } from './shaders'
+import { bokehTaps } from './lensblur'
 
 const BLUR_LONG_EDGE = 256
 
@@ -34,6 +35,12 @@ export class Renderer {
   private copy: Program
   private blur: Program
   private denoise: Program
+  private glowProg: Program
+  private glowTarget: Target | null = null
+  private glowKey = ''
+  private focusTex: WebGLTexture | null = null
+  private focusKey = ''
+  private bokehKey = ''
   /** Denoised copy of the source; used instead of it when noise reduction is on. */
   private denoised: Target | null = null
   private denoiseKey = ''
@@ -74,6 +81,7 @@ export class Renderer {
     this.copy = this.makeProgram(COPY_FRAG)
     this.blur = this.makeProgram(BLUR_FRAG)
     this.denoise = this.makeProgram(DENOISE_FRAG)
+    this.glowProg = this.makeProgram(GLOW_FRAG)
     const vao = gl.createVertexArray()!
     gl.bindVertexArray(vao)
     const buf = gl.createBuffer()
@@ -188,6 +196,8 @@ export class Renderer {
   private uploadSource(img: TexImageSource, w: number, h: number) {
     const gl = this.gl
     if (this.src) gl.deleteTexture(this.src)
+    if (this.focusTex) gl.deleteTexture(this.focusTex)
+    this.freeTarget(this.glowTarget)
     const tex = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_2D, tex)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
@@ -301,10 +311,85 @@ export class Renderer {
     const useHsl = !isHslNeutral(state.hsl)
     gl.uniform1i(this.u(p, 'uUseHsl'), useHsl ? 1 : 0)
     if (useHsl) gl.uniform3fv(this.u(p, 'uHsl'), hslUniform(state.hsl))
+
+    gl.uniform1f(this.u(p, 'uGlow'), a.glow / 100)
+    gl.uniform1f(this.u(p, 'uGlowSpread'), a.glowSpread / 100)
+    gl.activeTexture(gl.TEXTURE7)
+    gl.bindTexture(gl.TEXTURE_2D, a.glow > 0 && this.glowTarget ? this.glowTarget.tex : this.emptyMaskTex())
+    gl.uniform1i(this.u(p, 'uGlowTex'), 7)
+
+    const lb = state.lensBlur
+    const focusReady = lb.focus === 'point' || (!!lb.subjectKey && this.bindFocusRaster(lb.subjectKey))
+    gl.uniform1f(this.u(p, 'uLensBlur'), focusReady ? (lb.amount / 100) * 0.035 : 0)
+    if (lb.amount > 0) {
+      if (this.bokehKey !== lb.shape) {
+        gl.uniform3fv(this.u(p, 'uBokeh'), bokehTaps(lb.shape))
+        this.bokehKey = lb.shape
+      }
+      gl.uniform1f(this.u(p, 'uBokehBoost'), lb.boost / 100)
+      gl.uniform1i(this.u(p, 'uFocusMode'), lb.focus === 'subject' ? 1 : 0)
+      gl.uniform3f(this.u(p, 'uFocus'), lb.x, lb.y, lb.size)
+    }
+    gl.activeTexture(gl.TEXTURE8)
+    gl.bindTexture(gl.TEXTURE_2D, lb.focus === 'subject' && this.focusTex ? this.focusTex : this.emptyMaskTex())
+    gl.uniform1i(this.u(p, 'uFocusTex'), 8)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
+  /** Upload the subject raster that lens blur keeps sharp. */
+  private bindFocusRaster(key: string): boolean {
+    if (key === this.focusKey && this.focusTex) return true
+    const img = this.subjects.get(key)
+    if (!img) return false
+    const gl = this.gl
+    if (!this.focusTex) {
+      this.focusTex = gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, this.focusTex)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    }
+    gl.activeTexture(gl.TEXTURE8)
+    gl.bindTexture(gl.TEXTURE_2D, this.focusTex)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img)
+    gl.activeTexture(gl.TEXTURE0)
+    this.focusKey = key
+    return true
+  }
+
+  /** Bright-pass for glow at half resolution, mipmapped. */
+  private ensureGlow(a: Adjustments) {
+    if (a.glow <= 0) return
+    const key = `${this.srcVersion}:${a.glowRange}`
+    if (key === this.glowKey && this.glowTarget) return
+    const gl = this.gl
+    const w = Math.max(1, Math.round(this.srcSize.w / 2))
+    const h = Math.max(1, Math.round(this.srcSize.h / 2))
+    if (!this.glowTarget || this.glowTarget.w !== w || this.glowTarget.h !== h) {
+      this.freeTarget(this.glowTarget)
+      this.glowTarget = this.makeTarget(w, h)
+    }
+    const p = this.glowProg
+    gl.useProgram(p.prog)
+    gl.uniform1i(this.u(p, 'uFlipY'), 0)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.src)
+    gl.uniform1i(this.u(p, 'uTex'), 0)
+    // range 0 → only the brightest highlights, 100 → most of the image
+    gl.uniform1f(this.u(p, 'uThreshold'), 0.92 - (a.glowRange / 100) * 0.8)
+    this.drawTo(this.glowTarget, w, h)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.bindTexture(gl.TEXTURE_2D, this.glowTarget.tex)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    this.glowKey = key
   }
 
   setSubjectRaster(key: string, img: TexImageSource) {
     this.subjects.set(key, img)
+    if (key === this.focusKey) this.focusKey = ''
     // force re-upload of any slot using this key
     this.maskKey = this.maskKey.map((k) => (k === 'subject:' + key ? '' : k))
   }
@@ -441,6 +526,7 @@ export class Renderer {
     if (!this.src || !this.blurA) return
     this.ensureHeals(state.heals)
     this.ensureDenoise(state.adjustments)
+    this.ensureGlow(state.adjustments)
     const gl = this.gl
     const w = this.canvas.width
     const h = this.canvas.height
@@ -500,6 +586,7 @@ export class Renderer {
     if (!this.src || !this.blurA) return null
     this.ensureHeals(state.heals)
     this.ensureDenoise(state.adjustments)
+    this.ensureGlow(state.adjustments)
     const gl = this.gl
     const g = state.geometry
     const o = orientedSize(this.srcSize, g.rotate90)

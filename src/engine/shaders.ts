@@ -36,6 +36,23 @@ void main() {
  * Edge-aware (bilateral) filter on luminance plus a wider edge-aware blur on
  * chroma, done in YCbCr so color noise can be removed harder than detail.
  */
+/** Bright-pass for glow: what is above the threshold, in linear light. */
+export const GLOW_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform float uThreshold;
+void main() {
+  vec3 c = pow(max(texture(uTex, vUv).rgb, 0.0), vec3(2.2));
+  float y = max(c.r, max(c.g, c.b));
+  float knee = 0.12;
+  float soft = clamp(y - uThreshold + knee, 0.0, 2.0 * knee);
+  soft = soft * soft / (4.0 * knee + 1e-4);
+  float contrib = max(soft, y - uThreshold) / max(y, 1e-4);
+  outColor = vec4(c * contrib, 1.0);
+}`
+
 export const DENOISE_FRAG = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -113,7 +130,16 @@ uniform float uDehaze;
 uniform float uSharpen;
 uniform float uVignette;
 uniform float uGrain;
-uniform float uHdr;          // 0..1 local tone mapping strength
+uniform float uHdr;
+uniform float uGlow;         // 0..1
+uniform float uGlowSpread;   // 0..1
+uniform sampler2D uGlowTex;  // bright-pass, mipmapped, linear light
+uniform float uLensBlur;     // max bokeh radius, fraction of the long edge (0 = off)
+uniform vec3 uBokeh[48];     // tap offsets in the unit disc + weight
+uniform float uBokehBoost;   // highlight bloom
+uniform int uFocusMode;      // 0 point, 1 subject
+uniform vec3 uFocus;         // point mode: x, y (source uv), radius (long-edge fraction)
+uniform sampler2D uFocusTex; // subject raster (alpha)          // 0..1 local tone mapping strength
 uniform float uMono;         // 1 = black & white
 uniform vec2 uOutSize;      // output size in px (for grain/vignette aspect)
 uniform bool uBypass;       // show original colors (geometry still applied)
@@ -255,6 +281,12 @@ float maskWeight(int i, vec2 uv) {
   return uMaskOpt[i].y > 0.5 ? 1.0 - w : w;
 }
 
+float blurAmount(vec2 uv) {
+  if (uFocusMode == 1) return 1.0 - texture(uFocusTex, uv).a;
+  float dist = length((uv - uFocus.xy) * uSrcScale);
+  return smoothstep(uFocus.z, uFocus.z * 2.2 + 0.05, dist);
+}
+
 float levels(float y, float bp, float wp) { return (y - bp) / max(wp - bp, 1e-4); }
 
 void main() {
@@ -283,6 +315,31 @@ void main() {
     src.b = texture(uSrc, orientedToSource(ob)).b;
   }
   if (uBypass) { outColor = vec4(src, 1.0); return; }
+
+  // --- Lens blur: gather a bokeh-shaped disc, sharp where in focus ---
+  float bokehMix = 0.0;
+  if (uLensBlur > 0.0) {
+    bokehMix = blurAmount(uv);
+    float R = uLensBlur * bokehMix;
+    float Rpx = R / min(uSrcTexel.x, uSrcTexel.y);
+    if (Rpx > 0.6) {
+      float lod = log2(max(1.0, Rpx * 3.2 / sqrt(48.0)));
+      vec3 acc = vec3(0.0);
+      float wsum = 0.0;
+      for (int i = 0; i < 48; i++) {
+        vec2 tuv = uv + uBokeh[i].xy * R / uSrcScale;
+        vec3 s = pow(max(textureLod(uSrc, tuv, lod).rgb, 0.0), vec3(2.2));
+        float l = max(s.r, max(s.g, s.b));
+        float hi = max(l - 0.35, 0.0) / 0.65;
+        // in-focus pixels must not bleed into the blurred background
+        float w = uBokeh[i].z * (1.0 + uBokehBoost * 12.0 * hi * hi) * (0.03 + blurAmount(tuv));
+        acc += s * w;
+        wsum += w;
+      }
+      vec3 b = pow(acc / max(wsum, 1e-5), vec3(1.0 / 2.2));
+      src = mix(src, b, smoothstep(0.6, 3.0, Rpx));
+    }
+  }
 
   // --- Masks: blend local adjustments into the global ones per pixel ---
   float exposure = uExposure, contrast = uContrast, highlights = uHighlights, shadows = uShadows;
@@ -315,16 +372,16 @@ void main() {
            + texture(uSrc, uv + vec2(0.0, uSrcTexel.y)).rgb
            + texture(uSrc, uv - vec2(0.0, uSrcTexel.y)).rgb;
     float detail = dot(src - n * 0.25, LUMA);
-    src += clamp(detail, -0.25, 0.25) * uSharpen;
+    src += clamp(detail, -0.25, 0.25) * uSharpen * (1.0 - bokehMix);
   }
   if (uTexture != 0.0) {
     // texture: boost/soften fine-to-medium detail without touching edges as much as clarity
     vec3 coarse = textureLod(uSrc, uv, uTexLod).rgb;
     float td = dot(src - coarse, LUMA);
-    src += clamp(td, -0.2, 0.2) * uTexture * (uTexture > 0.0 ? 1.2 : 0.8);
+    src += clamp(td, -0.2, 0.2) * uTexture * (uTexture > 0.0 ? 1.2 : 0.8) * (1.0 - bokehMix);
   }
   vec3 blur = texture(uBlur, uv).rgb;
-  float localDetail = dot(src - blur, LUMA);
+  float localDetail = dot(src - blur, LUMA) * (1.0 - bokehMix);
 
   // --- Dehaze (dark-channel style, uses local blurred haze estimate) ---
   if (dehaze != 0.0) {
@@ -341,6 +398,17 @@ void main() {
   vec3 lin = toLinear(clamp(src, 0.0, 1.0));
   lin *= wbGain(temp, tint);
   lin *= exp2(exposure);
+  if (uGlow > 0.0) {
+    vec3 g = vec3(0.0);
+    float wsum = 0.0;
+    for (int k = 0; k < 6; k++) {
+      float fk = float(k);
+      float w = exp(-pow(fk - uGlowSpread * 5.0, 2.0) / 3.0) + 0.15;
+      g += textureLod(uGlowTex, uv, max(0.0, uTexLod - 2.0 + fk)).rgb * w;
+      wsum += w;
+    }
+    lin += g / wsum * uGlow * 3.0 * exp2(exposure);
+  }
   if (uUseLens && uLensB.w != 0.0) lin *= 1.0 + uLensB.w * dot(lp, lp) * 2.5;
   vec3 c = toGamma(lin);
 
@@ -352,7 +420,7 @@ void main() {
     float target = mix(yv, comp, uHdr * 0.75);
     vec3 fine = textureLod(uSrc, uv, uTexLod + 1.0).rgb;
     float d = dot(src - fine, LUMA) * pow(exp2(exposure), 1.0 / 2.2);
-    target += clamp(d, -0.15, 0.15) * uHdr * 1.6;
+    target += clamp(d, -0.15, 0.15) * uHdr * 1.6 * (1.0 - bokehMix);
     target = max(target, 0.0);
     if (target < yv) c *= target / max(yv, 1e-4);
     else c += target - yv;

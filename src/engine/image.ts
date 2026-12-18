@@ -85,10 +85,12 @@ export async function exportPhoto(
       const blob = loadRaster && (await loadRaster(h.key))
       if (blob) r.setHealPatch(h.key, await decodeBlob(blob))
     }
-    for (const m of state.masks) {
-      if (!m.subjectKey || !loadRaster) continue
-      const blob = await loadRaster(m.subjectKey)
-      if (blob) r.setSubjectRaster(m.subjectKey, await decodeBlob(blob))
+    const subjectKeys = state.masks.map((m) => m.subjectKey)
+    if (state.lensBlur.amount > 0 && state.lensBlur.focus === 'subject') subjectKeys.push(state.lensBlur.subjectKey)
+    for (const key of subjectKeys) {
+      if (!key || !loadRaster) continue
+      const blob = await loadRaster(key)
+      if (blob) r.setSubjectRaster(key, await decodeBlob(blob))
     }
     let out = outputSize({ w: fitted.width, h: fitted.height }, state.geometry)
     if (opts.maxEdge > 0 && Math.max(out.w, out.h) > opts.maxEdge) {

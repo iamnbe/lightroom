@@ -34,21 +34,37 @@ import { PresetsPanel } from './PresetsPanel'
 import { Slider } from './Slider'
 import { useZoom } from './useZoom'
 import { Toggle } from './Toggle'
+import { resetTab, tabEdited, type EditTab } from '../engine/tabs'
+import { FocusOverlay } from './FocusOverlay'
+import { BOKEH_SHAPES, bokehIcon } from '../engine/lensblur'
 import { WB_PRESETS, autoTone, autoWhiteBalance, neutralizeColor, sampleAt, samplePixels } from '../engine/auto'
 
 const PREVIEW_EDGE = 2048
 
-type Tab = 'presets' | 'light' | 'curve' | 'color' | 'effects' | 'masks' | 'heal' | 'crop'
+type Tab = EditTab
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'presets', label: 'Preset', icon: 'presets' },
   { id: 'light', label: 'Cahaya', icon: 'light' },
   { id: 'curve', label: 'Kurva', icon: 'curve' },
   { id: 'color', label: 'Warna', icon: 'color' },
   { id: 'effects', label: 'Efek', icon: 'effects' },
+  { id: 'blur', label: 'Blur', icon: 'blur' },
   { id: 'masks', label: 'Masker', icon: 'mask' },
   { id: 'heal', label: 'Hapus', icon: 'heal' },
   { id: 'crop', label: 'Potong', icon: 'crop' },
 ]
+
+const TAB_TITLE: Record<Tab, string> = {
+  presets: 'Preset',
+  light: 'Cahaya',
+  curve: 'Kurva tone',
+  color: 'Warna',
+  effects: 'Efek',
+  blur: 'Blur lensa',
+  masks: 'Masker',
+  heal: 'Hapus objek',
+  crop: 'Potong & geometri',
+}
 
 const ASPECTS: { label: string; value: number | null | 'orig' }[] = [
   { label: 'Bebas', value: null },
@@ -85,6 +101,8 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const [rasterTick, setRasterTick] = useState(0)
   const [geoView, setGeoView] = useState<'crop' | 'perspective' | 'lens'>('crop')
   const [colorView, setColorView] = useState<'mixer' | 'grading'>('mixer')
+  const [effectsView, setEffectsView] = useState<'effects' | 'glow' | 'detail'>('effects')
+  const [blurBusy, setBlurBusy] = useState<string | null>(null)
   const [healSize, setHealSize] = useState(0.05)
   const [healBusy, setHealBusy] = useState(false)
   const [healError, setHealError] = useState<string | null>(null)
@@ -144,13 +162,45 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const zoom = useZoom(stageRef, {
     content: { w: cssW, h: cssH },
     stage: stageSize,
-    canPan: (t) => t === canvasRef.current || t === stageRef.current,
+    canPan: (t) => t === canvasRef.current || t === stageRef.current || !!(t as Element | null)?.closest?.('.focus-overlay'),
   })
   const resetZoom = zoom.reset
   useEffect(() => {
     if (cropMode) resetZoom()
   }, [cropMode, resetZoom])
   const renderZoom = cropMode ? 1 : zoom.settled
+
+  // press and hold on the photo itself to see the original
+  const holdTimer = useRef(0)
+  const holdStart = useRef<{ x: number; y: number; n: number } | null>(null)
+  const stopHold = () => {
+    clearTimeout(holdTimer.current)
+    holdStart.current = null
+  }
+  const stageHandlers = {
+    onPointerDown: (e: React.PointerEvent) => {
+      zoom.handlers.onPointerDown(e)
+      const n = (holdStart.current?.n ?? 0) + 1
+      if (n > 1 || e.target !== canvasRef.current) return stopHold()
+      holdStart.current = { x: e.clientX, y: e.clientY, n }
+      holdTimer.current = window.setTimeout(() => setComparing(true), 380)
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      zoom.handlers.onPointerMove(e)
+      const h = holdStart.current
+      if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 8) stopHold()
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      zoom.handlers.onPointerUp(e)
+      stopHold()
+      setComparing(false)
+    },
+    onPointerCancel: (e: React.PointerEvent) => {
+      zoom.handlers.onPointerCancel(e)
+      stopHold()
+      setComparing(false)
+    },
+  }
 
   // ---------- render ----------
   const frameReq = useRef(0)
@@ -183,23 +233,24 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   useEffect(() => {
     const r = rendererRef.current
     if (!ready || !r) return
-    const missing = state.masks.filter((m) => m.subjectKey && !r.hasSubjectRaster(m.subjectKey))
+    const keys = [...state.masks.map((m) => m.subjectKey), state.lensBlur.subjectKey]
+    const missing = keys.filter((k): k is string => !!k && !r.hasSubjectRaster(k))
     if (!missing.length) return
     let cancelled = false
     void (async () => {
-      for (const m of missing) {
-        const blob = await getMaskRaster(m.subjectKey!)
+      for (const key of missing) {
+        const blob = await getMaskRaster(key)
         if (!blob || cancelled) continue
         const img = await decodeBlob(blob)
         if (cancelled) return
-        r.setSubjectRaster(m.subjectKey!, img)
+        r.setSubjectRaster(key, img)
       }
       if (!cancelled) setRasterTick((t) => t + 1)
     })()
     return () => {
       cancelled = true
     }
-  }, [ready, state.masks])
+  }, [ready, state.masks, state.lensBlur.subjectKey])
 
   // ---------- healing patches ----------
   useEffect(() => {
@@ -310,6 +361,38 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     applyAdj(neutralizeColor(cr, cg, cb))
     setPicking(false)
   }
+  const lb = state.lensBlur
+  const previewBlur = (patch: Partial<typeof lb>) =>
+    setHist((h) => H.preview(h, { ...h.present, lensBlur: { ...h.present.lensBlur, ...patch } }))
+  const applyBlur = (patch: Partial<typeof lb>) =>
+    setHist((h) => H.apply(h, { ...h.present, lensBlur: { ...h.present.lensBlur, ...patch } }))
+  const focusSubject = async () => {
+    if (lb.subjectKey && rendererRef.current?.hasSubjectRaster(lb.subjectKey)) {
+      applyBlur({ focus: 'subject', amount: lb.amount || 50 })
+      return
+    }
+    const r = rendererRef.current
+    const srcImg = previewSource.current
+    if (!r || !srcImg) return
+    try {
+      setBlurBusy('Mendeteksi subjek…')
+      const raster = await detectSubject(srcImg, srcSize.w, srcSize.h)
+      const key = `${photoId}:lensblur:${newId()}`
+      const blob = await new Promise<Blob>((res, rej) => raster.toBlob((b) => (b ? res(b) : rej(new Error('Gagal menyimpan'))), 'image/png'))
+      await saveMaskRaster(key, blob)
+      r.setSubjectRaster(key, raster)
+      applyBlur({ focus: 'subject', subjectKey: key, amount: lb.amount || 50 })
+      setBlurBusy(null)
+    } catch (e) {
+      setBlurBusy((e as Error).message || 'Gagal mendeteksi subjek')
+    }
+  }
+  const pickFocus = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const [u, v] = outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, state.geometry, srcSize, state.lens)
+    if (u < 0 || v < 0 || u > 1 || v > 1) return
+    applyBlur({ focus: 'point', x: u, y: v, amount: lb.amount || 50 })
+  }
   const a = state.adjustments
   const wbKey = `${a.temperature},${a.tint}`
   const wbValue =
@@ -411,7 +494,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     histogram && ({ rgb: histogram.l, r: histogram.r, g: histogram.g, b: histogram.b } as const)
 
   const selectedMask = state.masks.find((m) => m.id === maskId) ?? null
-  const groups = SLIDER_GROUPS.filter((x) => x.id === tab || (tab === 'effects' && x.id === 'detail'))
+  const groups = SLIDER_GROUPS.filter((x) => (tab === 'effects' ? x.id === effectsView : x.id === tab))
   const exportName = useMemo(() => (photo?.name ?? 'foto').replace(/\.[^.]+$/, '') + '-kilau', [photo])
 
   return (
@@ -421,6 +504,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
           <Icon name="back" />
         </button>
         <div className="topbar-title">{photo?.name ?? ''}</div>
+        <div className="topbar-group">
         <button className="icon-btn" onClick={undo} disabled={!hist.past.length} aria-label="Urungkan">
           <Icon name="undo" />
         </button>
@@ -442,9 +526,10 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         <button className="icon-btn accent" onClick={() => setExporting(true)} aria-label="Ekspor" disabled={!ready}>
           <Icon name="export" />
         </button>
+        </div>
       </header>
 
-      <div className="stage" ref={stageRef} {...(cropMode ? {} : zoom.handlers)}>
+      <div className="stage" ref={stageRef} {...(cropMode ? {} : stageHandlers)} onContextMenu={(e) => e.preventDefault()}>
         {error && <div className="stage-msg">{error}</div>}
         {!ready && !error && <div className="stage-msg">Memuat…</div>}
         <div
@@ -470,6 +555,9 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
               onChange={previewMask}
               onEnd={end}
             />
+          )}
+          {tab === 'blur' && lb.focus === 'point' && ready && !comparing && !picking && (
+            <FocusOverlay lensBlur={lb} geometry={g} src={srcSize} lens={state.lens} css={{ w: cssW, h: cssH }} onPick={pickFocus} />
           )}
           {picking && ready && (
             <div className="pick-overlay" onPointerUp={pickWhite}>
@@ -515,7 +603,15 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
       </div>
 
       <div className="panel">
-        <div className="panel-body">
+        <div className="panel-head">
+          <span className="panel-title">{TAB_TITLE[tab]}</span>
+          {tab !== 'presets' && tabEdited(tab, state) && (
+            <button className="reset-chip" onClick={() => setHist((h) => H.apply(h, resetTab(tab, h.present)))}>
+              <Icon name="reset" size={14} /> Reset
+            </button>
+          )}
+        </div>
+        <div className="panel-body" key={tab}>
           {tab === 'presets' && <PresetsPanel current={state} onApply={applyPreset} builtIn={BUILT_IN_PRESETS} />}
           {tab === 'light' && (
             <>
@@ -529,6 +625,65 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
                 <Slider label="Kekuatan HDR" value={a.hdr} min={1} max={100} step={1} neutral={60} onStart={begin} onChange={(v) => previewAdj('hdr', v)} onEnd={end} />
               )}
             </>
+          )}
+          {tab === 'effects' && (
+            <div className="seg">
+              {(
+                [
+                  ['effects', 'Efek'],
+                  ['glow', 'Glow'],
+                  ['detail', 'Detail'],
+                ] as const
+              ).map(([id, label]) => (
+                <button key={id} className={effectsView === id ? 'on' : ''} onClick={() => setEffectsView(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {tab === 'blur' && (
+            <div className="blur-panel">
+              <Slider label="Jumlah blur" value={lb.amount} min={0} max={100} step={1} onStart={begin} onChange={(v) => previewBlur({ amount: v })} onEnd={end} />
+              <div className="shape-row">
+                {BOKEH_SHAPES.map((sh) => (
+                  <button key={sh.id} className={lb.shape === sh.id ? 'shape on' : 'shape'} onClick={() => applyBlur({ shape: sh.id })}>
+                    <svg width={30} height={30} viewBox="0 0 24 24" aria-hidden="true">
+                      <path d={bokehIcon(sh.id)} fillRule="evenodd" />
+                    </svg>
+                    <span>{sh.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="section-label">Fokus</div>
+              <div className="seg">
+                <button className={lb.focus === 'point' ? 'on' : ''} onClick={() => applyBlur({ focus: 'point' })}>
+                  Titik
+                </button>
+                <button className={lb.focus === 'subject' ? 'on' : ''} onClick={() => void focusSubject()}>
+                  Subjek (AI)
+                </button>
+              </div>
+              {blurBusy && <p className="hint">{blurBusy}</p>}
+              {lb.focus === 'point' ? (
+                <>
+                  <p className="hint" style={{ margin: '0 0 6px' }}>Ketuk foto untuk memilih titik yang tetap tajam.</p>
+                  <Slider
+                    label="Area fokus"
+                    value={Math.round(lb.size * 100)}
+                    min={2}
+                    max={60}
+                    step={1}
+                    neutral={22}
+                    onStart={begin}
+                    onChange={(v) => previewBlur({ size: v / 100 })}
+                    onEnd={end}
+                  />
+                </>
+              ) : (
+                <p className="hint" style={{ margin: '0 0 6px' }}>Subjek utama tetap tajam, latar belakang diburamkan.</p>
+              )}
+              <Slider label="Kilau bokeh" value={lb.boost} min={0} max={100} step={1} neutral={50} onStart={begin} onChange={(v) => previewBlur({ boost: v })} onEnd={end} />
+            </div>
           )}
           {tab === 'color' && (
             <>
@@ -564,6 +719,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
           {groups.map((grp, gi) => (
             <div key={grp.id}>
               {groups.length > 1 && <div className="section-label" style={gi === 0 ? { marginTop: 4 } : undefined}>{grp.label}</div>}
+              {grp.id === 'glow' && <p className="hint" style={{ margin: '0 0 6px' }}>Cahaya terang memancar lembut, seperti lampu di malam hari.</p>}
               {grp.sliders.filter((s) => !(a.mono && (s.key === 'vibrance' || s.key === 'saturation'))).map((s) => (
               <Slider
                 key={s.key}
@@ -735,12 +891,21 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         </div>
         <nav className="tabs">
           {TABS.map((t) => (
-            <button key={t.id} className={tab === t.id ? 'tab on' : 'tab'} onClick={() => {
-              setTab(t.id)
-              setPicking(false)
-            }}>
-              <Icon name={t.icon} size={20} />
+            <button
+              key={t.id}
+              className={tab === t.id ? 'tab on' : 'tab'}
+              aria-current={tab === t.id ? 'page' : undefined}
+              onClick={(e) => {
+                setTab(t.id)
+                setPicking(false)
+                e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+              }}
+            >
+              <span className="tab-icon">
+                <Icon name={t.icon} size={20} />
+              </span>
               <span>{t.label}</span>
+              <i className={tabEdited(t.id, state) ? 'tab-dot on' : 'tab-dot'} />
             </button>
           ))}
         </nav>

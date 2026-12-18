@@ -32,6 +32,7 @@ export function Slider({ label, value, min, max, step, neutral = 0, track, forma
   const trackRef = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; v: number; id: number } | null>(null)
   const lastTap = useRef(0)
+  const lastThumbTap = useRef(0)
   const [grabbing, setGrabbing] = useState(false)
 
   const pct = (v: number) => ((v - min) / (max - min)) * 100
@@ -47,6 +48,14 @@ export function Slider({ label, value, min, max, step, neutral = 0, track, forma
         if (Math.abs(e.clientX - thumbX) > GRAB_RADIUS) return // let the panel scroll
       }
     }
+    // double tap on the thumb resets, like the label
+    const now = Date.now()
+    if (now - lastThumbTap.current < 300) {
+      lastThumbTap.current = 0
+      reset()
+      return
+    }
+    lastThumbTap.current = now
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     drag.current = { x: e.clientX, v: value, id: e.pointerId }
     setGrabbing(true)
@@ -112,7 +121,9 @@ export function Slider({ label, value, min, max, step, neutral = 0, track, forma
       >
         <div className="slider-track" ref={trackRef} style={track ? { background: track } : undefined}>
           {!track && <div className="slider-fill" style={{ left: `${lo}%`, width: `${hi - lo}%` }} />}
-          <div className="slider-thumb" style={{ left: `${cur}%` }} />
+          <div className="slider-thumb" style={{ left: `${cur}%` }}>
+            {grabbing && <span className="slider-bubble">{text}</span>}
+          </div>
         </div>
       </div>
     </div>
