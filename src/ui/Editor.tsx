@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  DEFAULT_ADJUSTMENTS,
   SLIDER_GROUPS,
   defaultEditState,
   type AdjustmentKey,
@@ -356,7 +357,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     histogram && ({ rgb: histogram.l, r: histogram.r, g: histogram.g, b: histogram.b } as const)
 
   const selectedMask = state.masks.find((m) => m.id === maskId) ?? null
-  const group = SLIDER_GROUPS.find((x) => x.id === tab)
+  const groups = SLIDER_GROUPS.filter((x) => x.id === tab || (tab === 'effects' && x.id === 'detail'))
   const exportName = useMemo(() => (photo?.name ?? 'foto').replace(/\.[^.]+$/, '') + '-kilau', [photo])
 
   return (
@@ -444,8 +445,10 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
       <div className="panel">
         <div className="panel-body">
           {tab === 'presets' && <PresetsPanel current={state} onApply={applyPreset} builtIn={BUILT_IN_PRESETS} />}
-          {group &&
-            group.sliders.map((s) => (
+          {groups.map((grp, gi) => (
+            <div key={grp.id}>
+              {groups.length > 1 && <div className="section-label" style={gi === 0 ? { marginTop: 4 } : undefined}>{grp.label}</div>}
+              {grp.sliders.map((s) => (
               <Slider
                 key={s.key}
                 label={s.label}
@@ -456,10 +459,13 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
                 track={s.track}
                 format={s.key === 'exposure' ? (v) => (v > 0 ? '+' : '') + v.toFixed(2) : undefined}
                 onStart={begin}
+                neutral={DEFAULT_ADJUSTMENTS[s.key]}
                 onChange={(v) => previewAdj(s.key, v)}
                 onEnd={end}
               />
-            ))}
+              ))}
+            </div>
+          ))}
           {tab === 'masks' && (
             <MaskPanel
               masks={state.masks}
