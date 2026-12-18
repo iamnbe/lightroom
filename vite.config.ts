@@ -14,4 +14,8 @@ if (existsSync(wasmSrc)) {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // these ship WebAssembly next to their JS (new URL(..., import.meta.url)); pre-bundling breaks that
+  optimizeDeps: { exclude: ['libraw-wasm', 'heic-to'] },
+  worker: { format: 'es' },
+  build: { chunkSizeWarningLimit: 4000 },
 })

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { defaultEditState } from '../engine/adjustments'
+import { ACCEPT_ATTR, prepareImage } from '../engine/formats'
 import { decodeBlob, makeThumbnail } from '../engine/image'
 import { addPhoto, deletePhoto, listPhotos, newId, type PhotoRecord } from '../store/db'
 import { Icon } from './Icon'
@@ -20,6 +21,8 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
+  const [status, setStatus] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
   const refresh = () => listPhotos().then(setPhotos)
@@ -27,15 +30,18 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
     void refresh()
   }, [])
 
-  const importFiles = async (files: FileList | null) => {
+  const importFiles = async (files: FileList | File[] | null) => {
     if (!files?.length) return
     setError(null)
     const list = Array.from(files)
+    const failed: string[] = []
     setImporting(list.length)
     let firstId: string | null = null
     for (const file of list) {
       try {
-        const img = await decodeBlob(file)
+        setStatus(null)
+        const { blob } = await prepareImage(file, setStatus)
+        const img = await decodeBlob(blob)
         const thumb = await makeThumbnail(img, img.naturalWidth, img.naturalHeight)
         const now = Date.now()
         const id = newId()
@@ -50,14 +56,17 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
             edits: defaultEditState(),
             thumb,
           },
-          file,
+          blob,
         )
         firstId ??= id
-      } catch {
-        setError(`Tidak bisa membuka ${file.name}. Format ini mungkin belum didukung browser.`)
+      } catch (e) {
+        console.error(e)
+        failed.push(file.name)
       }
       setImporting((n) => n - 1)
     }
+    setStatus(null)
+    if (failed.length) setError(`Tidak bisa membuka ${failed.join(', ')}. File mungkin rusak atau formatnya belum didukung.`)
     await refresh()
     if (list.length === 1 && firstId) onOpen(firstId)
   }
@@ -79,7 +88,19 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
   }
 
   return (
-    <div className="library">
+    <div
+      className={dragging ? 'library dragging' : 'library'}
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragging(false)
+        void importFiles(Array.from(e.dataTransfer.files))
+      }}
+    >
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" />
@@ -110,7 +131,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
         <div className="empty">
           <div className="empty-mark" />
           <h1>Mulai edit foto</h1>
-          <p>Impor foto dari galeri. Semua editan tersimpan di perangkat ini dan foto asli tidak pernah diubah.</p>
+          <p>Impor foto dari galeri atau seret file ke sini. Mendukung JPEG, PNG, HEIC, WebP, AVIF, TIFF, dan RAW kamera (DNG, CR2, CR3, NEF, ARW, RAF, dll.).</p>
           <button className="btn primary" onClick={() => input.current?.click()}>
             <Icon name="plus" size={18} /> Impor foto
           </button>
@@ -130,7 +151,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
         ))}
       </div>
 
-      {importing > 0 && <div className="toast">Mengimpor {importing} foto…</div>}
+      {importing > 0 && <div className="toast">{status ?? `Mengimpor ${importing} foto…`}</div>}
 
       {!!photos?.length && !selecting && (
         <button className="fab" onClick={() => input.current?.click()} aria-label="Impor foto">
@@ -140,7 +161,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
       <input
         ref={input}
         type="file"
-        accept="image/*"
+        accept={ACCEPT_ATTR}
         multiple
         hidden
         onChange={(e) => {

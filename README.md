@@ -5,7 +5,8 @@ Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan e
 
 ## Fitur
 
-- Impor banyak foto sekaligus dari galeri / Files
+- Impor banyak foto sekaligus dari galeri / Files, atau seret ke jendela (desktop)
+- Format: JPEG, PNG, WebP, AVIF, GIF, BMP, HEIC/HEIF, TIFF, dan RAW kamera (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, SRW, dll.). HEIC dikonversi dengan libheif, TIFF dengan UTIF, RAW diproses dengan LibRaw (WebAssembly) memakai white balance kamera
 - Cahaya: Eksposur, Kontras, Highlight, Bayangan, Putih, Hitam
 - Warna: Suhu, Rona, Vibrance, Saturasi
 - Efek: Kejelasan, Hilangkan Kabut, Vinyet, Grain
