@@ -32,6 +32,7 @@ import { Histogram } from './Histogram'
 import { Icon } from './Icon'
 import { PresetsPanel } from './PresetsPanel'
 import { Slider } from './Slider'
+import { useZoom } from './useZoom'
 
 const PREVIEW_EDGE = 2048
 
@@ -134,6 +135,18 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const cssW = Math.max(1, Math.floor(frame.w * fit))
   const cssH = Math.max(1, Math.floor(frame.h * fit))
 
+  // ---------- zoom ----------
+  const zoom = useZoom(stageRef, {
+    content: { w: cssW, h: cssH },
+    stage: stageSize,
+    canPan: (t) => t === canvasRef.current || t === stageRef.current,
+  })
+  const resetZoom = zoom.reset
+  useEffect(() => {
+    if (cropMode) resetZoom()
+  }, [cropMode, resetZoom])
+  const renderZoom = cropMode ? 1 : zoom.settled
+
   // ---------- render ----------
   const frameReq = useRef(0)
   const histTimer = useRef(0)
@@ -144,8 +157,8 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     cancelAnimationFrame(frameReq.current)
     frameReq.current = requestAnimationFrame(() => {
       const dpr = Math.min(window.devicePixelRatio || 1, 3)
-      const pw = Math.min(Math.round(cssW * dpr), frame.w)
-      const ph = Math.min(Math.round(cssH * dpr), frame.h)
+      const pw = Math.min(Math.round(cssW * dpr * renderZoom), frame.w)
+      const ph = Math.min(Math.round(cssH * dpr * renderZoom), frame.h)
       if (c.width !== pw || c.height !== ph) {
         c.width = pw
         c.height = ph
@@ -159,7 +172,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         if (rr) setHistogram(rr.histogram(state))
       }, 120)
     })
-  }, [ready, state, comparing, cropMode, cssW, cssH, frame.w, frame.h, tab, showOverlay, maskId, rasterTick])
+  }, [ready, state, comparing, cropMode, cssW, cssH, frame.w, frame.h, tab, showOverlay, maskId, rasterTick, renderZoom])
 
   // ---------- subject rasters ----------
   useEffect(() => {
@@ -390,10 +403,18 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         </button>
       </header>
 
-      <div className="stage" ref={stageRef}>
+      <div className="stage" ref={stageRef} {...(cropMode ? {} : zoom.handlers)}>
         {error && <div className="stage-msg">{error}</div>}
         {!ready && !error && <div className="stage-msg">Memuat…</div>}
-        <div className="canvas-wrap" style={{ width: cssW, height: cssH, visibility: ready ? 'visible' : 'hidden' }}>
+        <div
+          className="canvas-wrap"
+          style={{
+            width: cssW,
+            height: cssH,
+            visibility: ready ? 'visible' : 'hidden',
+            transform: cropMode ? undefined : `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.z})`,
+          }}
+        >
           <canvas ref={canvasRef} style={{ width: cssW, height: cssH }} />
           {tab === 'masks' && ready && !comparing && selectedMask && (
             <MaskOverlay
@@ -439,6 +460,11 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
           )}
         </div>
         {comparing && <div className="badge">Sebelum</div>}
+        {!cropMode && zoom.view.z > 1.01 && (
+          <button className="zoom-pill" onClick={resetZoom} onPointerDown={(e) => e.stopPropagation()} aria-label="Kembali ke ukuran pas">
+            {Math.round(zoom.view.z * 100)}% <span>· Pas</span>
+          </button>
+        )}
         {!cropMode && <Histogram data={histogram} />}
       </div>
 

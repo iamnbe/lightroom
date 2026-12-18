@@ -18,6 +18,8 @@ Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan e
 - Masker (maks. 4 per foto) dengan penyesuaian lokal: gradien linear, gradien radial, kuas (lukis/hapus), dan pilih subjek otomatis (AI MediaPipe DeepLab v3, berjalan di perangkat; model ±3 MB diunduh saat pertama dipakai)
 - Koreksi lensa dan perspektif: distorsi, aberasi kromatik (merah/sian, biru/kuning), vinyet lensa, perspektif vertikal/horizontal, putar, rasio aspek, skala
 - Potong & putar: rasio (bebas, asli, 1:1, 4:5, 3:2, 16:9, 9:16), luruskan ±45°, putar 90°, balik
+- Zoom preview: cubit (pinch) dua jari, scroll/Ctrl+scroll di desktop, ketuk dua kali untuk 250% ↔ pas layar; geser satu jari saat di-zoom
+- Slider di HP hanya bergerak kalau bulatannya dipegang, jadi menggulir panel tidak mengubah nilai
 - Tahan tombol bandingkan untuk melihat foto asli
 - Histogram langsung
 - Preset bawaan + simpan preset sendiri

@@ -45,7 +45,7 @@ export function MaskOverlay({ mask, lens, geometry, src, css, out, brush, onStar
   }
   const localPx = (e: React.PointerEvent): [number, number] => {
     const r = box.current!.getBoundingClientRect()
-    return [e.clientX - r.left, e.clientY - r.top]
+    return [((e.clientX - r.left) * css.w) / r.width, ((e.clientY - r.top) * css.h) / r.height]
   }
 
   const begin = (kind: Exclude<Drag['kind'], 'paint'>) => (e: React.PointerEvent) => {
@@ -57,7 +57,13 @@ export function MaskOverlay({ mask, lens, geometry, src, css, out, brush, onStar
   }
 
   const onDownBackground = (e: React.PointerEvent) => {
-    if (drag.current || mask.kind !== 'brush') return
+    if (drag.current) {
+      // second finger: pinch-zoom takes over, stop painting
+      drag.current = null
+      onEnd()
+      return
+    }
+    if (mask.kind !== 'brush') return
     box.current!.setPointerCapture(e.pointerId)
     drag.current = { kind: 'paint', id: e.pointerId }
     onStart()
