@@ -1,3 +1,4 @@
+import { normalizeMask, type Mask } from './masks'
 import { defaultCurves, defaultHsl, type Curves, type HslBands } from './color'
 
 /** All tonal and color adjustments. Every value is 0 when neutral. */
@@ -38,6 +39,7 @@ export interface EditState {
   adjustments: Adjustments
   hsl: HslBands
   curves: Curves
+  masks: Mask[]
   geometry: Geometry
 }
 
@@ -75,6 +77,7 @@ export function defaultEditState(): EditState {
     adjustments: { ...DEFAULT_ADJUSTMENTS },
     hsl: defaultHsl(),
     curves: defaultCurves(),
+    masks: [],
     geometry: { ...DEFAULT_GEOMETRY, crop: { ...FULL_CROP } },
   }
 }
@@ -168,6 +171,7 @@ export function normalizeEditState(e: Partial<EditState> | undefined): EditState
       Object.entries(d.hsl).map(([k, v]) => [k, { ...v, ...e.hsl?.[k as keyof HslBands] }]),
     ) as HslBands,
     curves: { ...d.curves, ...e.curves },
+    masks: (e.masks ?? []).map(normalizeMask),
     geometry: {
       ...d.geometry,
       ...e.geometry,

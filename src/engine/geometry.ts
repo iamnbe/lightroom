@@ -93,3 +93,59 @@ export function cropForAspect(aspect: number, oriented: Size, around?: Crop): Cr
   const cy = around ? around.y + around.h / 2 : 0.5
   return clampCrop({ x: cx - w / 2, y: cy - h / 2, w, h })
 }
+
+/** Inverse of orientedToSource. */
+export function sourceToOriented(sx: number, sy: number, rotate90: number, flipH: boolean): [number, number] {
+  let ox: number
+  let y: number
+  switch (rotate90 % 4) {
+    case 1:
+      y = sx
+      ox = 1 - sy
+      break
+    case 2:
+      ox = 1 - sx
+      y = 1 - sy
+      break
+    case 3:
+      y = 1 - sx
+      ox = sy
+      break
+    default:
+      ox = sx
+      y = sy
+  }
+  return [flipH ? 1 - ox : ox, y]
+}
+
+/** Map a point of the displayed (cropped, straightened) output, in 0..1, to source uv. Mirrors the shader. */
+export function outputToSource(u: number, v: number, g: Geometry, src: Size): [number, number] {
+  const o = orientedSize(src, g.rotate90)
+  const t = (g.straighten * Math.PI) / 180
+  const cos = Math.cos(t)
+  const sin = Math.sin(t)
+  const cx = (g.crop.x + g.crop.w / 2) * o.w
+  const cy = (g.crop.y + g.crop.h / 2) * o.h
+  const dx = (u - 0.5) * g.crop.w * o.w
+  const dy = (v - 0.5) * g.crop.h * o.h
+  const qx = cx + cos * dx - sin * dy
+  const qy = cy + sin * dx + cos * dy
+  return orientedToSource(qx / o.w, qy / o.h, g.rotate90, g.flipH)
+}
+
+/** Map a source uv point to the displayed output (0..1 when visible). */
+export function sourceToOutput(sx: number, sy: number, g: Geometry, src: Size): [number, number] {
+  const o = orientedSize(src, g.rotate90)
+  const [ox, oy] = sourceToOriented(sx, sy, g.rotate90, g.flipH)
+  const t = (g.straighten * Math.PI) / 180
+  const cos = Math.cos(t)
+  const sin = Math.sin(t)
+  const cx = (g.crop.x + g.crop.w / 2) * o.w
+  const cy = (g.crop.y + g.crop.h / 2) * o.h
+  const qx = ox * o.w - cx
+  const qy = oy * o.h - cy
+  // inverse rotation
+  const dx = cos * qx + sin * qy
+  const dy = -sin * qx + cos * qy
+  return [dx / (g.crop.w * o.w) + 0.5, dy / (g.crop.h * o.h) + 0.5]
+}

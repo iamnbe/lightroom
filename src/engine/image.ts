@@ -68,7 +68,12 @@ export interface ExportOptions {
 }
 
 /** Render the original at full resolution with all edits and encode it. */
-export async function exportPhoto(original: Blob, state: EditState, opts: ExportOptions): Promise<Blob> {
+export async function exportPhoto(
+  original: Blob,
+  state: EditState,
+  opts: ExportOptions,
+  loadRaster?: (key: string) => Promise<Blob | undefined>,
+): Promise<Blob> {
   const img = await decodeBlob(original)
   const canvas = document.createElement('canvas')
   const r = new Renderer(canvas)
@@ -76,6 +81,11 @@ export async function exportPhoto(original: Blob, state: EditState, opts: Export
     const limit = r.maxTextureSize
     const fitted = fitImage(img, limit)
     r.setImage(fitted.source, fitted.width, fitted.height)
+    for (const m of state.masks) {
+      if (!m.subjectKey || !loadRaster) continue
+      const blob = await loadRaster(m.subjectKey)
+      if (blob) r.setSubjectRaster(m.subjectKey, await decodeBlob(blob))
+    }
     let out = outputSize({ w: fitted.width, h: fitted.height }, state.geometry)
     if (opts.maxEdge > 0 && Math.max(out.w, out.h) > opts.maxEdge) {
       const s = opts.maxEdge / Math.max(out.w, out.h)

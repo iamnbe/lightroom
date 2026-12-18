@@ -17,17 +17,22 @@ interface KilauDB extends DBSchema {
   photos: { key: string; value: PhotoRecord; indexes: { updatedAt: number } }
   originals: { key: string; value: Blob }
   presets: { key: string; value: Preset }
+  /** Subject mask rasters, keyed `${photoId}:${maskId}`. */
+  maskRasters: { key: string; value: Blob }
 }
 
 let dbp: Promise<IDBPDatabase<KilauDB>> | null = null
 
 function db() {
-  dbp ??= openDB<KilauDB>('kilau', 1, {
-    upgrade(d) {
-      const photos = d.createObjectStore('photos', { keyPath: 'id' })
-      photos.createIndex('updatedAt', 'updatedAt')
-      d.createObjectStore('originals')
-      d.createObjectStore('presets', { keyPath: 'id' })
+  dbp ??= openDB<KilauDB>('kilau', 2, {
+    upgrade(d, oldVersion) {
+      if (oldVersion < 1) {
+        const photos = d.createObjectStore('photos', { keyPath: 'id' })
+        photos.createIndex('updatedAt', 'updatedAt')
+        d.createObjectStore('originals')
+        d.createObjectStore('presets', { keyPath: 'id' })
+      }
+      if (oldVersion < 2) d.createObjectStore('maskRasters')
     },
   })
   return dbp
@@ -75,8 +80,21 @@ export async function updatePhoto(id: string, patch: Partial<Omit<PhotoRecord, '
 }
 
 export async function deletePhoto(id: string) {
-  const tx = (await db()).transaction(['photos', 'originals'], 'readwrite')
-  await Promise.all([tx.objectStore('photos').delete(id), tx.objectStore('originals').delete(id), tx.done])
+  const tx = (await db()).transaction(['photos', 'originals', 'maskRasters'], 'readwrite')
+  await Promise.all([
+    tx.objectStore('photos').delete(id),
+    tx.objectStore('originals').delete(id),
+    tx.objectStore('maskRasters').delete(IDBKeyRange.bound(`${id}:`, `${id}:\uffff`)),
+    tx.done,
+  ])
+}
+
+export async function saveMaskRaster(key: string, blob: Blob) {
+  await (await db()).put('maskRasters', blob, key)
+}
+
+export async function getMaskRaster(key: string): Promise<Blob | undefined> {
+  return (await db()).get('maskRasters', key)
 }
 
 export async function listUserPresets(): Promise<Preset[]> {

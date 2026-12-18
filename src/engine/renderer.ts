@@ -1,4 +1,5 @@
 import type { Adjustments, EditState } from './adjustments'
+import { MAX_MASKS, rasterizeStrokes, strokesSignature, type Mask } from './masks'
 import { buildCurveLut, COLOR_BANDS, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
 import { orientedSize, type Size } from './geometry'
 import { BLUR_FRAG, COPY_FRAG, DEVELOP_FRAG, VERT } from './shaders'
@@ -38,6 +39,14 @@ export class Renderer {
   private histTarget: Target | null = null
   private curveTex: WebGLTexture | null = null
   private curveKey = ''
+  /** One texture per mask slot for brush/subject rasters. */
+  private maskTex: (WebGLTexture | null)[] = [null, null, null, null]
+  private maskKey: string[] = ['', '', '', '']
+  private brushCanvas: HTMLCanvasElement | OffscreenCanvas | null = null
+  /** Subject rasters by key, provided by the app (loaded from storage). */
+  private subjects = new Map<string, TexImageSource>()
+  /** Mask index to tint red, or -1. */
+  showMask = -1
   srcSize: Size = { w: 1, h: 1 }
 
   readonly canvas: HTMLCanvasElement | OffscreenCanvas
@@ -204,9 +213,121 @@ export class Renderer {
     gl.uniform1i(this.u(p, 'uCurve'), 2)
     gl.activeTexture(gl.TEXTURE0)
 
+    this.setMaskUniforms(state.masks)
+
     const useHsl = !isHslNeutral(state.hsl)
     gl.uniform1i(this.u(p, 'uUseHsl'), useHsl ? 1 : 0)
     if (useHsl) gl.uniform3fv(this.u(p, 'uHsl'), hslUniform(state.hsl))
+  }
+
+  setSubjectRaster(key: string, img: TexImageSource) {
+    this.subjects.set(key, img)
+    // force re-upload of any slot using this key
+    this.maskKey = this.maskKey.map((k) => (k === 'subject:' + key ? '' : k))
+  }
+
+  hasSubjectRaster(key: string) {
+    return this.subjects.has(key)
+  }
+
+  private setMaskUniforms(masks: Mask[]) {
+    const gl = this.gl
+    const p = this.develop
+    const { w, h } = this.srcSize
+    const long = Math.max(w, h)
+    gl.uniform2f(this.u(p, 'uSrcScale'), w / long, h / long)
+    const types = new Int32Array(4)
+    const geo = new Float32Array(16)
+    const opt = new Float32Array(8)
+    const a0 = new Float32Array(16)
+    const a1 = new Float32Array(16)
+    const a2 = new Float32Array(16)
+    masks.slice(0, MAX_MASKS).forEach((m, i) => {
+      if (m.kind === 'linear' && m.linear) {
+        types[i] = 1
+        geo.set([m.linear.x0, m.linear.y0, m.linear.x1, m.linear.y1], i * 4)
+      } else if (m.kind === 'radial' && m.radial) {
+        types[i] = 2
+        geo.set([m.radial.cx, m.radial.cy, m.radial.rx, m.radial.ry], i * 4)
+        opt[i * 2] = m.radial.feather
+      } else if (this.updateMaskRaster(i, m)) {
+        types[i] = 3
+      }
+      opt[i * 2 + 1] = m.invert ? 1 : 0
+      const a = m.adjustments
+      a0.set([a.exposure, a.contrast / 100, a.highlights / 100, a.shadows / 100], i * 4)
+      a1.set([a.whites / 100, a.blacks / 100, a.temperature / 100, a.tint / 100], i * 4)
+      a2.set([a.saturation / 100, a.clarity / 100, a.dehaze / 100, 0], i * 4)
+    })
+    gl.uniform1iv(this.u(p, 'uMaskType'), types)
+    gl.uniform4fv(this.u(p, 'uMaskGeo'), geo)
+    gl.uniform2fv(this.u(p, 'uMaskOpt'), opt)
+    gl.uniform4fv(this.u(p, 'uMaskAdj0'), a0)
+    gl.uniform4fv(this.u(p, 'uMaskAdj1'), a1)
+    gl.uniform4fv(this.u(p, 'uMaskAdj2'), a2)
+    gl.uniform1i(this.u(p, 'uShowMask'), this.showMask)
+    for (let i = 0; i < 4; i++) {
+      gl.activeTexture(gl.TEXTURE3 + i)
+      gl.bindTexture(gl.TEXTURE_2D, this.maskTex[i] ?? this.emptyMaskTex())
+      gl.uniform1i(this.u(p, `uMaskTex${i}`), 3 + i)
+    }
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
+  private emptyTex: WebGLTexture | null = null
+  private emptyMaskTex() {
+    if (this.emptyTex) return this.emptyTex
+    const gl = this.gl
+    this.emptyTex = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, this.emptyTex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+    return this.emptyTex
+  }
+
+  /** Make sure slot i holds this mask's raster. Returns false if none is available. */
+  private updateMaskRaster(i: number, m: Mask): boolean {
+    const gl = this.gl
+    let key: string
+    let source: TexImageSource | null = null
+    if (m.kind === 'brush') {
+      key = `brush:${m.id}:${strokesSignature(m.strokes)}`
+      if (key !== this.maskKey[i]) source = this.rasterizeBrush(m)
+    } else if (m.kind === 'subject' && m.subjectKey) {
+      key = 'subject:' + m.subjectKey
+      if (key !== this.maskKey[i]) source = this.subjects.get(m.subjectKey) ?? null
+      if (!this.subjects.has(m.subjectKey)) return false
+    } else return false
+    if (key === this.maskKey[i] && this.maskTex[i]) return true
+    if (!source) return false
+    gl.activeTexture(gl.TEXTURE3 + i)
+    if (!this.maskTex[i]) {
+      const t = gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, t)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      this.maskTex[i] = t
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.maskTex[i])
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
+    gl.activeTexture(gl.TEXTURE0)
+    this.maskKey[i] = key
+    return true
+  }
+
+  private rasterizeBrush(m: Mask): TexImageSource {
+    const { w, h } = this.srcSize
+    const s = 1024 / Math.max(w, h)
+    const bw = Math.max(1, Math.round(w * s))
+    const bh = Math.max(1, Math.round(h * s))
+    if (!this.brushCanvas || this.brushCanvas.width !== bw || this.brushCanvas.height !== bh) {
+      this.brushCanvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(bw, bh) : Object.assign(document.createElement('canvas'), { width: bw, height: bh })
+    }
+    const ctx = this.brushCanvas.getContext('2d') as CanvasRenderingContext2D
+    rasterizeStrokes(ctx, m.strokes ?? [])
+    return this.brushCanvas
   }
 
   /** Re-upload the curve lookup table only when the curves change. */
@@ -273,7 +394,10 @@ export class Renderer {
     }
     gl.useProgram(this.develop.prog)
     gl.uniform1i(this.u(this.develop, 'uFlipY'), 0)
+    const show = this.showMask
+    this.showMask = -1
     this.setDevelopUniforms(state, {}, w, h)
+    this.showMask = show
     this.bindSources()
     this.drawTo(this.histTarget, w, h)
     const px = new Uint8Array(w * h * 4)
@@ -297,6 +421,8 @@ export class Renderer {
     const gl = this.gl
     if (this.src) gl.deleteTexture(this.src)
     if (this.curveTex) gl.deleteTexture(this.curveTex)
+    for (const t of this.maskTex) if (t) gl.deleteTexture(t)
+    if (this.emptyTex) gl.deleteTexture(this.emptyTex)
     this.freeTarget(this.blurA)
     this.freeTarget(this.blurB)
     this.freeTarget(this.histTarget)
@@ -317,12 +443,6 @@ export function hslUniform(h: HslBands): Float32Array {
 
 /** Convert slider values to shader-friendly uniforms. */
 export function adjustmentUniforms(a: Adjustments) {
-  const t = a.temperature / 100
-  const m = a.tint / 100
-  let wb: [number, number, number] = [Math.exp(t * 0.35 + m * 0.12), Math.exp(-m * 0.3), Math.exp(-t * 0.35 + m * 0.12)]
-  // keep overall brightness stable
-  const lum = wb[0] * 0.2126 + wb[1] * 0.7152 + wb[2] * 0.0722
-  wb = [wb[0] / lum, wb[1] / lum, wb[2] / lum]
   return {
     uExposure: a.exposure,
     uContrast: a.contrast / 100,
@@ -330,7 +450,8 @@ export function adjustmentUniforms(a: Adjustments) {
     uShadows: a.shadows / 100,
     uWhites: a.whites / 100,
     uBlacks: a.blacks / 100,
-    uWB: wb,
+    uTemp: a.temperature / 100,
+    uTint: a.tint / 100,
     uVibrance: a.vibrance / 100,
     uSaturation: a.saturation / 100,
     uClarity: a.clarity / 100,

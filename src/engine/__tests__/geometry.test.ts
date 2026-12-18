@@ -54,3 +54,25 @@ describe('fitCropToStraighten', () => {
     }
   })
 })
+
+import { outputToSource, sourceToOutput } from '../geometry'
+
+describe('outputToSource / sourceToOutput', () => {
+  it('round-trips for every orientation, flip, straighten and crop', () => {
+    const src = { w: 4000, h: 3000 }
+    for (const rotate90 of [0, 1, 2, 3] as const)
+      for (const flipH of [false, true])
+        for (const straighten of [0, 7.5, -20]) {
+          const g = { rotate90, flipH, straighten, crop: { x: 0.1, y: 0.2, w: 0.6, h: 0.5 } }
+          for (const [u, v] of [[0.5, 0.5], [0.1, 0.9], [0.8, 0.3]]) {
+            const [sx, sy] = outputToSource(u, v, g, src)
+            const [u2, v2] = sourceToOutput(sx, sy, g, src)
+            expect(u2).toBeCloseTo(u, 6)
+            expect(v2).toBeCloseTo(v, 6)
+          }
+        }
+  })
+  it('maps the center of an uncropped, unrotated photo to itself', () => {
+    expect(outputToSource(0.25, 0.75, DEFAULT_GEOMETRY, { w: 10, h: 10 })).toEqual([0.25, 0.75])
+  })
+})
