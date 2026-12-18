@@ -69,6 +69,9 @@ uniform sampler2D uCurve;   // 256x1 LUT, master + per-channel tone curves
 uniform bool uUseCurve;
 uniform vec3 uHsl[8];       // per band: hue shift (deg), saturation, luminance (-1..1)
 uniform bool uUseHsl;
+uniform bool uUseGrade;
+uniform vec4 uGrade[4];      // per zone (shadows, midtones, highlights, global): tint rgb * sat, lum
+uniform vec2 uGradeShape;    // pivot, width
 
 // masks (local adjustments), up to 4
 uniform vec2 uSrcScale;      // source size / long edge: makes mask distances round
@@ -294,6 +297,17 @@ void main() {
   // --- Tone curve, color mixer ---
   if (uUseCurve) c = applyCurve(c);
   if (uUseHsl) c = applyHsl(c);
+  if (uUseGrade) {
+    float gy = clamp(dot(c, LUMA), 0.0, 1.0);
+    float pivot = uGradeShape.x;
+    float width = uGradeShape.y;
+    float ws = 1.0 - smoothstep(pivot - width, pivot, gy);
+    float wh = smoothstep(pivot, pivot + width, gy);
+    float wm = clamp(1.0 - ws - wh, 0.0, 1.0);
+    vec4 tone = uGrade[0] * ws + uGrade[1] * wm + uGrade[2] * wh + uGrade[3];
+    c += tone.rgb * 0.4;
+    c += tone.a * 0.25 * (tone.a > 0.0 ? (1.0 - c) : c);
+  }
 
   // --- Saturation / vibrance ---
   float yy = dot(c, LUMA);

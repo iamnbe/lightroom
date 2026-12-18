@@ -135,3 +135,40 @@ export function buildCurveLut(c: Curves): Uint8Array {
   }
   return lut
 }
+
+/** Color grading: tint shadows, midtones and highlights separately (plus a global tint). */
+export interface GradeZone {
+  hue: number // 0..360
+  sat: number // 0..100
+  lum: number // -100..100
+}
+
+export const GRADE_ZONES = ['shadows', 'midtones', 'highlights', 'global'] as const
+export type GradeZoneId = (typeof GRADE_ZONES)[number]
+
+export interface ColorGrading {
+  shadows: GradeZone
+  midtones: GradeZone
+  highlights: GradeZone
+  global: GradeZone
+  blending: number // 0..100
+  balance: number // -100..100
+}
+
+export function defaultGrading(): ColorGrading {
+  const z = (): GradeZone => ({ hue: 0, sat: 0, lum: 0 })
+  return { shadows: z(), midtones: z(), highlights: z(), global: z(), blending: 50, balance: 0 }
+}
+
+export function isGradingNeutral(g: ColorGrading) {
+  return GRADE_ZONES.every((z) => !g[z].sat && !g[z].lum)
+}
+
+/** Fully saturated RGB for a hue, with its luminance removed (so tinting doesn't change brightness). */
+export function hueTint(hue: number): [number, number, number] {
+  const h = (((hue % 360) + 360) % 360) / 60
+  const x = 1 - Math.abs((h % 2) - 1)
+  const [r, g, b] = h < 1 ? [1, x, 0] : h < 2 ? [x, 1, 0] : h < 3 ? [0, 1, x] : h < 4 ? [0, x, 1] : h < 5 ? [x, 0, 1] : [1, 0, x]
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return [r - y, g - y, b - y]
+}
