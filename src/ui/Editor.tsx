@@ -19,6 +19,8 @@ import { CropOverlay } from './CropOverlay'
 import { CurveEditor } from './CurveEditor'
 import { MaskOverlay, type BrushSettings } from './MaskOverlay'
 import { MaskPanel } from './MaskPanel'
+import { HealOverlay } from './HealOverlay'
+import { healStroke } from '../engine/heal'
 import { newMask, type Mask, type MaskKind } from '../engine/masks'
 import { detectSubject } from '../engine/subject'
 import { getMaskRaster, newId, saveMaskRaster } from '../store/db'
@@ -30,7 +32,7 @@ import { Slider } from './Slider'
 
 const PREVIEW_EDGE = 2048
 
-type Tab = 'presets' | 'light' | 'curve' | 'color' | 'effects' | 'masks' | 'crop'
+type Tab = 'presets' | 'light' | 'curve' | 'color' | 'effects' | 'masks' | 'heal' | 'crop'
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'presets', label: 'Preset', icon: 'presets' },
   { id: 'light', label: 'Cahaya', icon: 'light' },
@@ -38,6 +40,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'color', label: 'Warna', icon: 'color' },
   { id: 'effects', label: 'Efek', icon: 'effects' },
   { id: 'masks', label: 'Masker', icon: 'mask' },
+  { id: 'heal', label: 'Hapus', icon: 'heal' },
   { id: 'crop', label: 'Potong', icon: 'crop' },
 ]
 
@@ -74,6 +77,9 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const [maskBusy, setMaskBusy] = useState<string | null>(null)
   const [maskError, setMaskError] = useState<string | null>(null)
   const [rasterTick, setRasterTick] = useState(0)
+  const [healSize, setHealSize] = useState(0.05)
+  const [healBusy, setHealBusy] = useState(false)
+  const [healError, setHealError] = useState<string | null>(null)
   const previewSource = useRef<HTMLCanvasElement | HTMLImageElement | null>(null)
   const state = hist.present
   const cropMode = tab === 'crop'
@@ -171,6 +177,49 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
       cancelled = true
     }
   }, [ready, state.masks])
+
+  // ---------- healing patches ----------
+  useEffect(() => {
+    const r = rendererRef.current
+    if (!ready || !r) return
+    const missing = state.heals.filter((h) => !r.hasHealPatch(h.key))
+    if (!missing.length) return
+    let cancelled = false
+    void (async () => {
+      for (const h of missing) {
+        const blob = await getMaskRaster(h.key)
+        if (!blob || cancelled) continue
+        const img = await decodeBlob(blob)
+        if (cancelled) return
+        r.setHealPatch(h.key, img)
+      }
+      if (!cancelled) setRasterTick((t) => t + 1)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [ready, state.heals])
+
+  const heal = async (points: number[]) => {
+    const r = rendererRef.current
+    const source = r?.composedSource()
+    if (!r || !source) return
+    setHealBusy(true)
+    setHealError(null)
+    try {
+      const id = newId()
+      const key = `${photoId}:heal:${id}`
+      const { patch, canvas } = await healStroke(source, srcSize, { points, size: healSize, feather: 0, erase: false }, id, key)
+      const blob = await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('Gagal menyimpan'))), 'image/png'))
+      await saveMaskRaster(key, blob)
+      r.setHealPatch(key, canvas)
+      setHist((h) => H.apply(h, { ...h.present, heals: [...h.present.heals, patch] }))
+    } catch (e) {
+      setHealError((e as Error).message)
+    } finally {
+      setHealBusy(false)
+    }
+  }
 
   // ---------- autosave ----------
   const saveTimer = useRef(0)
@@ -351,6 +400,17 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
               onEnd={end}
             />
           )}
+          {tab === 'heal' && ready && !comparing && (
+            <HealOverlay
+              geometry={g}
+              src={srcSize}
+              css={{ w: cssW, h: cssH }}
+              out={outputSize(srcSize, g)}
+              size={healSize}
+              busy={healBusy}
+              onStroke={(pts) => void heal(pts)}
+            />
+          )}
           {cropMode && ready && (
             <CropOverlay
               crop={g.crop}
@@ -409,6 +469,21 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
               onEnd={end}
               onApply={applyMask}
             />
+          )}
+          {tab === 'heal' && (
+            <div className="heal-panel">
+              <p className="hint" style={{ marginTop: 0 }}>
+                Sapu objek atau noda yang ingin dihilangkan. Area itu akan diisi otomatis dari sekitarnya.
+              </p>
+              <Slider label="Ukuran kuas" value={Math.round(healSize * 100)} min={1} max={30} step={1} neutral={5} format={(v) => `${v}%`} onChange={(v) => setHealSize(v / 100)} />
+              {healError && <div className="error">{healError}</div>}
+              <div className="row-buttons">
+                <button className="btn" disabled={!state.heals.length || healBusy} onClick={() => setHist((h) => H.apply(h, { ...h.present, heals: [] }))}>
+                  <Icon name="reset" size={18} /> Hapus semua ({state.heals.length})
+                </button>
+              </div>
+              <p className="hint">Untuk objek besar, sapu sedikit demi sedikit. Pakai Urungkan untuk membatalkan sapuan terakhir.</p>
+            </div>
           )}
           {tab === 'color' && <ColorMixer hsl={state.hsl} onStart={begin} onChange={previewHsl} onEnd={end} />}
           {tab === 'curve' && (

@@ -35,11 +35,23 @@ export interface Geometry {
   crop: Crop
 }
 
+/** A filled area from object removal; the pixels live in IndexedDB under `key`. */
+export interface HealPatch {
+  id: string
+  /** Rectangle in source uv the patch covers. */
+  x: number
+  y: number
+  w: number
+  h: number
+  key: string
+}
+
 export interface EditState {
   adjustments: Adjustments
   hsl: HslBands
   curves: Curves
   masks: Mask[]
+  heals: HealPatch[]
   geometry: Geometry
 }
 
@@ -78,6 +90,7 @@ export function defaultEditState(): EditState {
     hsl: defaultHsl(),
     curves: defaultCurves(),
     masks: [],
+    heals: [],
     geometry: { ...DEFAULT_GEOMETRY, crop: { ...FULL_CROP } },
   }
 }
@@ -172,6 +185,7 @@ export function normalizeEditState(e: Partial<EditState> | undefined): EditState
     ) as HslBands,
     curves: { ...d.curves, ...e.curves },
     masks: (e.masks ?? []).map(normalizeMask),
+    heals: e.heals ?? [],
     geometry: {
       ...d.geometry,
       ...e.geometry,

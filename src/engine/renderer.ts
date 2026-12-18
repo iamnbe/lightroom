@@ -1,4 +1,4 @@
-import type { Adjustments, EditState } from './adjustments'
+import type { Adjustments, EditState, HealPatch } from './adjustments'
 import { MAX_MASKS, rasterizeStrokes, strokesSignature, type Mask } from './masks'
 import { buildCurveLut, COLOR_BANDS, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
 import { orientedSize, type Size } from './geometry'
@@ -48,6 +48,10 @@ export class Renderer {
   /** Mask index to tint red, or -1. */
   showMask = -1
   srcSize: Size = { w: 1, h: 1 }
+  /** The decoded photo, kept so healing patches can be re-applied on top. */
+  private baseImage: TexImageSource | null = null
+  private healPatches = new Map<string, TexImageSource>()
+  private healKey = ''
 
   readonly canvas: HTMLCanvasElement | OffscreenCanvas
 
@@ -129,6 +133,52 @@ export class Renderer {
 
   /** Upload a decoded image. The image should already be sized to fit maxTextureSize. */
   setImage(img: TexImageSource, w: number, h: number) {
+    this.baseImage = img
+    this.healKey = ''
+    this.uploadSource(img, w, h)
+  }
+
+  setHealPatch(key: string, img: TexImageSource) {
+    this.healPatches.set(key, img)
+  }
+
+  hasHealPatch(key: string) {
+    return this.healPatches.has(key)
+  }
+
+  /** Current photo with all healing applied (what object removal should sample from). */
+  composedSource(): HTMLCanvasElement | null {
+    if (!this.baseImage) return null
+    const c = document.createElement('canvas')
+    c.width = this.srcSize.w
+    c.height = this.srcSize.h
+    const ctx = c.getContext('2d')!
+    ctx.drawImage(this.baseImage as CanvasImageSource, 0, 0, c.width, c.height)
+    for (const p of this.appliedHeals) {
+      const img = this.healPatches.get(p.key)
+      if (img) ctx.drawImage(img as CanvasImageSource, p.x * c.width, p.y * c.height, p.w * c.width, p.h * c.height)
+    }
+    return c
+  }
+
+  private appliedHeals: HealPatch[] = []
+
+  /** Re-compose the source when the list of healing patches changes. */
+  private ensureHeals(heals: HealPatch[]) {
+    const ready = heals.filter((h) => this.healPatches.has(h.key))
+    const key = ready.map((h) => h.key).join('|')
+    if (key === this.healKey || !this.baseImage) return
+    this.healKey = key
+    this.appliedHeals = ready
+    const { w, h } = this.srcSize
+    if (!ready.length) {
+      this.uploadSource(this.baseImage, w, h)
+      return
+    }
+    this.uploadSource(this.composedSource()!, w, h)
+  }
+
+  private uploadSource(img: TexImageSource, w: number, h: number) {
     const gl = this.gl
     if (this.src) gl.deleteTexture(this.src)
     const tex = gl.createTexture()!
@@ -356,6 +406,7 @@ export class Renderer {
   /** Render the edited photo into the canvas at its current pixel size. */
   render(state: EditState, opts: RenderOptions = {}) {
     if (!this.src || !this.blurA) return
+    this.ensureHeals(state.heals)
     const gl = this.gl
     const w = this.canvas.width
     const h = this.canvas.height

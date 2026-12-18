@@ -19,6 +19,7 @@ const PATHS: Record<string, string> = {
   radial: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 9a3 3 0 100 6 3 3 0 000-6z',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6z',
   invert: 'M12 3a9 9 0 100 18zM12 3a9 9 0 010 18',
+  heal: 'M4 20l6-6M14 4l6 6-8 8-6-6zM16 2l6 6',
   detail: 'M3 12h4l3-8 4 16 3-8h4',
   crop: 'M6 2v16h16M2 6h16v16',
   presets: 'M4 6h16M4 12h16M4 18h10',

@@ -81,6 +81,10 @@ export async function exportPhoto(
     const limit = r.maxTextureSize
     const fitted = fitImage(img, limit)
     r.setImage(fitted.source, fitted.width, fitted.height)
+    for (const h of state.heals) {
+      const blob = loadRaster && (await loadRaster(h.key))
+      if (blob) r.setHealPatch(h.key, await decodeBlob(blob))
+    }
     for (const m of state.masks) {
       if (!m.subjectKey || !loadRaster) continue
       const blob = await loadRaster(m.subjectKey)
