@@ -1,0 +1,41 @@
+# Kilau
+
+Editor foto non-destruktif yang berjalan di browser dan bisa dipasang di iPhone sebagai aplikasi (PWA).
+Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan editan disimpan di perangkat (IndexedDB).
+
+## Fitur (Fase 1)
+
+- Impor banyak foto sekaligus dari galeri / Files
+- Cahaya: Eksposur, Kontras, Highlight, Bayangan, Putih, Hitam
+- Warna: Suhu, Rona, Vibrance, Saturasi
+- Efek: Kejelasan, Hilangkan Kabut, Vinyet, Grain
+- Detail: Ketajaman
+- Potong & putar: rasio (bebas, asli, 1:1, 4:5, 3:2, 16:9, 9:16), luruskan ±45°, putar 90°, balik
+- Tahan tombol bandingkan untuk melihat foto asli
+- Histogram langsung
+- Preset bawaan + simpan preset sendiri
+- Urungkan / ulangi (Ctrl/Cmd+Z, Shift untuk ulangi)
+- Ekspor JPEG/PNG resolusi penuh, lewat lembar berbagi iPhone (Simpan Gambar → Foto)
+- Bekerja offline setelah dibuka sekali
+
+## Menjalankan
+
+```bash
+npm install
+npm run dev      # server pengembangan
+npm run build    # build produksi ke dist/
+npm test         # unit test
+```
+
+## Memasang di iPhone
+
+PWA butuh HTTPS. Deploy folder `dist/` ke hosting statis (mis. Vercel, Netlify, Cloudflare Pages),
+buka alamatnya di Safari, lalu Bagikan → **Tambah ke Layar Utama**. Aplikasi akan terbuka layar penuh seperti app biasa,
+dan data yang disimpan oleh app di layar utama tidak ikut dihapus otomatis oleh Safari.
+
+## Struktur
+
+- `src/engine/` – pipeline warna (shader WebGL), geometri crop/putar, riwayat undo, preset, ekspor
+- `src/store/db.ts` – penyimpanan IndexedDB (foto asli, editan, thumbnail, preset)
+- `src/ui/` – komponen React (perpustakaan, editor, slider, crop, ekspor)
+- `public/sw.js`, `public/manifest.webmanifest` – dukungan PWA/offline
