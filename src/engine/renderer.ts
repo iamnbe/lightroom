@@ -1,4 +1,5 @@
 import type { Adjustments, EditState, HealPatch } from './adjustments'
+import { isLensNeutral, lensParams } from './lens'
 import { MAX_MASKS, rasterizeStrokes, strokesSignature, type Mask } from './masks'
 import { buildCurveLut, COLOR_BANDS, GRADE_ZONES, hueTint, isGradingNeutral, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
 import { orientedSize, type Size } from './geometry'
@@ -264,6 +265,15 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
 
     this.setMaskUniforms(state.masks)
+
+    const useLens = !isLensNeutral(state.lens)
+    gl.uniform1i(this.u(p, 'uUseLens'), useLens ? 1 : 0)
+    if (useLens) {
+      const l = lensParams(state.lens)
+      gl.uniform4f(this.u(p, 'uLensA'), l.cos, l.sin, l.scale, l.aspect)
+      gl.uniform4f(this.u(p, 'uLensB'), l.persp[0], l.persp[1], l.k, l.vig)
+      gl.uniform2f(this.u(p, 'uLensCA'), l.ca[0], l.ca[1])
+    }
 
     const useGrade = !isGradingNeutral(state.grading)
     gl.uniform1i(this.u(p, 'uUseGrade'), useGrade ? 1 : 0)

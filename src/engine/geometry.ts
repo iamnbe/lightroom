@@ -1,3 +1,4 @@
+import { DEFAULT_LENS, lensUnwarp, lensWarp, type LensCorrection } from './lens'
 import type { Crop, Geometry } from './adjustments'
 
 export interface Size {
@@ -119,7 +120,7 @@ export function sourceToOriented(sx: number, sy: number, rotate90: number, flipH
 }
 
 /** Map a point of the displayed (cropped, straightened) output, in 0..1, to source uv. Mirrors the shader. */
-export function outputToSource(u: number, v: number, g: Geometry, src: Size): [number, number] {
+export function outputToSource(u: number, v: number, g: Geometry, src: Size, lens: LensCorrection = DEFAULT_LENS): [number, number] {
   const o = orientedSize(src, g.rotate90)
   const t = (g.straighten * Math.PI) / 180
   const cos = Math.cos(t)
@@ -130,13 +131,19 @@ export function outputToSource(u: number, v: number, g: Geometry, src: Size): [n
   const dy = (v - 0.5) * g.crop.h * o.h
   const qx = cx + cos * dx - sin * dy
   const qy = cy + sin * dx + cos * dy
-  return orientedToSource(qx / o.w, qy / o.h, g.rotate90, g.flipH)
+  const L = Math.max(o.w, o.h)
+  const [wx, wy] = lensWarp((qx - o.w / 2) / L, (qy - o.h / 2) / L, lens)
+  return orientedToSource(wx * L / o.w + 0.5, wy * L / o.h + 0.5, g.rotate90, g.flipH)
 }
 
 /** Map a source uv point to the displayed output (0..1 when visible). */
-export function sourceToOutput(sx: number, sy: number, g: Geometry, src: Size): [number, number] {
+export function sourceToOutput(sx: number, sy: number, g: Geometry, src: Size, lens: LensCorrection = DEFAULT_LENS): [number, number] {
   const o = orientedSize(src, g.rotate90)
-  const [ox, oy] = sourceToOriented(sx, sy, g.rotate90, g.flipH)
+  const [wx, wy] = sourceToOriented(sx, sy, g.rotate90, g.flipH)
+  const L = Math.max(o.w, o.h)
+  const [ux, uy] = lensUnwarp((wx - 0.5) * o.w / L, (wy - 0.5) * o.h / L, lens)
+  const ox = (ux * L) / o.w + 0.5
+  const oy = (uy * L) / o.h + 0.5
   const t = (g.straighten * Math.PI) / 180
   const cos = Math.cos(t)
   const sin = Math.sin(t)

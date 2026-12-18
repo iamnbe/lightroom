@@ -22,6 +22,7 @@ import { MaskOverlay, type BrushSettings } from './MaskOverlay'
 import { MaskPanel } from './MaskPanel'
 import { HealOverlay } from './HealOverlay'
 import { healStroke } from '../engine/heal'
+import { DEFAULT_LENS, LENS_SLIDERS, PERSPECTIVE_SLIDERS, type LensKey } from '../engine/lens'
 import { newMask, type Mask, type MaskKind } from '../engine/masks'
 import { detectSubject } from '../engine/subject'
 import { getMaskRaster, newId, saveMaskRaster } from '../store/db'
@@ -78,6 +79,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const [maskBusy, setMaskBusy] = useState<string | null>(null)
   const [maskError, setMaskError] = useState<string | null>(null)
   const [rasterTick, setRasterTick] = useState(0)
+  const [geoView, setGeoView] = useState<'crop' | 'perspective' | 'lens'>('crop')
   const [colorView, setColorView] = useState<'mixer' | 'grading'>('mixer')
   const [healSize, setHealSize] = useState(0.05)
   const [healBusy, setHealBusy] = useState(false)
@@ -262,6 +264,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const applyGeom = (g: Partial<Geometry>) =>
     setHist((h) => H.apply(h, { ...h.present, geometry: { ...h.present.geometry, ...g } }))
   const previewHsl = (hsl: HslBands) => setHist((h) => H.preview(h, { ...h.present, hsl }))
+  const previewLens = (k: LensKey, v: number) => setHist((h) => H.preview(h, { ...h.present, lens: { ...h.present.lens, [k]: v } }))
   const previewGrading = (grading: ColorGrading) => setHist((h) => H.preview(h, { ...h.present, grading }))
   const previewCurves = (curves: Curves) => setHist((h) => H.preview(h, { ...h.present, curves }))
   const applyCurves = (curves: Curves) => setHist((h) => H.apply(h, { ...h.present, curves }))
@@ -393,6 +396,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
           <canvas ref={canvasRef} style={{ width: cssW, height: cssH }} />
           {tab === 'masks' && ready && !comparing && selectedMask && (
             <MaskOverlay
+              lens={state.lens}
               mask={selectedMask}
               geometry={g}
               src={srcSize}
@@ -406,6 +410,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
           )}
           {tab === 'heal' && ready && !comparing && (
             <HealOverlay
+              lens={state.lens}
               geometry={g}
               src={srcSize}
               css={{ w: cssW, h: cssH }}
@@ -415,7 +420,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
               onStroke={(pts) => void heal(pts)}
             />
           )}
-          {cropMode && ready && (
+          {cropMode && geoView === 'crop' && ready && (
             <CropOverlay
               crop={g.crop}
               oriented={oriented}
@@ -517,6 +522,57 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
             />
           )}
           {cropMode && (
+            <div className="seg" style={{ marginTop: 12 }}>
+              {(
+                [
+                  ['crop', 'Potong'],
+                  ['perspective', 'Perspektif'],
+                  ['lens', 'Lensa'],
+                ] as const
+              ).map(([id, label]) => (
+                <button key={id} className={geoView === id ? 'on' : ''} onClick={() => setGeoView(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {cropMode && geoView !== 'crop' && (
+            <div className="lens-tools">
+              {(geoView === 'lens' ? LENS_SLIDERS : PERSPECTIVE_SLIDERS).map((sl) => (
+                <Slider
+                  key={sl.key}
+                  label={sl.label}
+                  value={state.lens[sl.key]}
+                  min={sl.min}
+                  max={sl.max}
+                  step={sl.step}
+                  format={sl.key === 'rotate' ? (v) => `${v.toFixed(1)}°` : undefined}
+                  onStart={begin}
+                  onChange={(v) => previewLens(sl.key, v)}
+                  onEnd={end}
+                />
+              ))}
+              <div className="row-buttons">
+                <button
+                  className="btn"
+                  onClick={() => {
+                    const keys = (geoView === 'lens' ? LENS_SLIDERS : PERSPECTIVE_SLIDERS).map((x) => x.key)
+                    const lens = { ...state.lens }
+                    for (const k of keys) lens[k] = DEFAULT_LENS[k]
+                    setHist((h) => H.apply(h, { ...h.present, lens }))
+                  }}
+                >
+                  <Icon name="reset" size={18} /> Reset {geoView === 'lens' ? 'lensa' : 'perspektif'}
+                </button>
+              </div>
+              <p className="hint">
+                {geoView === 'lens'
+                  ? 'Distorsi meluruskan garis yang melengkung. Aberasi menghapus pinggiran warna di tepi kontras. Vinyet lensa mencerahkan sudut yang gelap.'
+                  : 'Vertikal meluruskan gedung yang tampak miring ke belakang. Naikkan Skala bila tepi hitam terlihat.'}
+              </p>
+            </div>
+          )}
+          {cropMode && geoView === 'crop' && (
             <div className="crop-tools">
               <div className="chips">
                 {ASPECTS.map((a) => {

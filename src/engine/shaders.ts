@@ -69,6 +69,10 @@ uniform sampler2D uCurve;   // 256x1 LUT, master + per-channel tone curves
 uniform bool uUseCurve;
 uniform vec3 uHsl[8];       // per band: hue shift (deg), saturation, luminance (-1..1)
 uniform bool uUseHsl;
+uniform bool uUseLens;
+uniform vec4 uLensA;         // cos, sin, scale, aspect
+uniform vec4 uLensB;         // persp x, persp y, distortion k, lens vignetting
+uniform vec2 uLensCA;        // red, blue radial scale offsets
 uniform bool uUseGrade;
 uniform vec4 uGrade[4];      // per zone (shadows, midtones, highlights, global): tint rgb * sat, lum
 uniform vec2 uGradeShape;    // pivot, width
@@ -93,6 +97,14 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 vec3 toLinear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 vec3 toGamma(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
+
+/** Corrected -> uncorrected position (centered, long-edge units). Mirrors lensWarp in lens.ts. */
+vec2 lensWarp(vec2 p) {
+  p = vec2(p.x / uLensA.z / uLensA.w, p.y / uLensA.z);
+  p = vec2(uLensA.x * p.x + uLensA.y * p.y, -uLensA.y * p.x + uLensA.x * p.y);
+  p /= 1.0 + uLensB.x * p.x + uLensB.y * p.y;
+  return p * (1.0 + uLensB.z * dot(p, p));
+}
 
 vec2 orientedToSource(vec2 o) {
   if (uFlipH) o.x = 1.0 - o.x;
@@ -195,12 +207,27 @@ void main() {
   vec2 d = (vUv - 0.5) * uCropSize;
   vec2 q = uCropCenter + vec2(uRot.x * d.x - uRot.y * d.y, uRot.y * d.x + uRot.x * d.y);
   vec2 o = q / uOrientSize;
+  float L = max(uOrientSize.x, uOrientSize.y);
+  vec2 lp = vec2(0.0);
+  vec3 src;
+  vec2 uv;
+  if (uUseLens) {
+    lp = lensWarp((q - uOrientSize * 0.5) / L);
+    o = lp * L / uOrientSize + 0.5;
+  }
   if (o.x < 0.0 || o.y < 0.0 || o.x > 1.0 || o.y > 1.0) {
     outColor = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
-  vec2 uv = orientedToSource(o);
-  vec3 src = texture(uSrc, uv).rgb;
+  uv = orientedToSource(o);
+  src = texture(uSrc, uv).rgb;
+  if (uUseLens && (uLensCA.x != 0.0 || uLensCA.y != 0.0)) {
+    // chromatic aberration: red and blue are sampled at slightly different radii
+    vec2 orr = clamp(lp * (1.0 + uLensCA.x) * L / uOrientSize + 0.5, 0.0, 1.0);
+    vec2 ob = clamp(lp * (1.0 + uLensCA.y) * L / uOrientSize + 0.5, 0.0, 1.0);
+    src.r = texture(uSrc, orientedToSource(orr)).r;
+    src.b = texture(uSrc, orientedToSource(ob)).b;
+  }
   if (uBypass) { outColor = vec4(src, 1.0); return; }
 
   // --- Masks: blend local adjustments into the global ones per pixel ---
@@ -254,6 +281,7 @@ void main() {
   vec3 lin = toLinear(clamp(src, 0.0, 1.0));
   lin *= wbGain(temp, tint);
   lin *= exp2(exposure);
+  if (uUseLens && uLensB.w != 0.0) lin *= 1.0 + uLensB.w * dot(lp, lp) * 2.5;
   vec3 c = toGamma(lin);
 
   // --- Tone (on perceptual luminance) ---

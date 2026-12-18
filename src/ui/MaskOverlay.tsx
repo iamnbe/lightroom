@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import type { Geometry } from '../engine/adjustments'
+import type { LensCorrection } from '../engine/lens'
 import { outputToSource, sourceToOutput, type Size } from '../engine/geometry'
 import type { Mask } from '../engine/masks'
 
@@ -10,6 +11,7 @@ export interface BrushSettings {
 }
 
 interface Props {
+  lens: LensCorrection
   mask: Mask
   geometry: Geometry
   src: Size
@@ -26,7 +28,7 @@ type Drag =
   | { kind: 'p0' | 'p1' | 'line' | 'center' | 'rx' | 'ry'; id: number; start: [number, number]; mask: Mask }
   | { kind: 'paint'; id: number }
 
-export function MaskOverlay({ mask, geometry, src, css, out, brush, onStart, onChange, onEnd }: Props) {
+export function MaskOverlay({ mask, lens, geometry, src, css, out, brush, onStart, onChange, onEnd }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
   const [cursor, setCursor] = useState<[number, number] | null>(null)
@@ -34,12 +36,12 @@ export function MaskOverlay({ mask, geometry, src, css, out, brush, onStart, onC
   const scale: [number, number] = [src.w / long, src.h / long]
 
   const toScreen = (sx: number, sy: number): [number, number] => {
-    const [u, v] = sourceToOutput(sx, sy, geometry, src)
+    const [u, v] = sourceToOutput(sx, sy, geometry, src, lens)
     return [u * css.w, v * css.h]
   }
   const toSource = (e: React.PointerEvent): [number, number] => {
     const r = box.current!.getBoundingClientRect()
-    return outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, geometry, src)
+    return outputToSource((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, geometry, src, lens)
   }
   const localPx = (e: React.PointerEvent): [number, number] => {
     const r = box.current!.getBoundingClientRect()

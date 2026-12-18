@@ -1,3 +1,4 @@
+import { DEFAULT_LENS, type LensCorrection } from './lens'
 import { normalizeMask, type Mask } from './masks'
 import { defaultCurves, defaultGrading, defaultHsl, type ColorGrading, type Curves, type HslBands } from './color'
 
@@ -53,6 +54,7 @@ export interface EditState {
   grading: ColorGrading
   masks: Mask[]
   heals: HealPatch[]
+  lens: LensCorrection
   geometry: Geometry
 }
 
@@ -93,6 +95,7 @@ export function defaultEditState(): EditState {
     grading: defaultGrading(),
     masks: [],
     heals: [],
+    lens: { ...DEFAULT_LENS },
     geometry: { ...DEFAULT_GEOMETRY, crop: { ...FULL_CROP } },
   }
 }
@@ -196,6 +199,7 @@ export function normalizeEditState(e: Partial<EditState> | undefined): EditState
     },
     masks: (e.masks ?? []).map(normalizeMask),
     heals: e.heals ?? [],
+    lens: { ...DEFAULT_LENS, ...e.lens },
     geometry: {
       ...d.geometry,
       ...e.geometry,

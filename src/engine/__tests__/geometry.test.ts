@@ -76,3 +76,25 @@ describe('outputToSource / sourceToOutput', () => {
     expect(outputToSource(0.25, 0.75, DEFAULT_GEOMETRY, { w: 10, h: 10 })).toEqual([0.25, 0.75])
   })
 })
+
+import { lensUnwarp, lensWarp, DEFAULT_LENS } from '../lens'
+
+describe('lens correction', () => {
+  const lens = { ...DEFAULT_LENS, distortion: 40, vertical: -30, horizontal: 15, rotate: 3, scale: 10, aspect: -20 }
+  it('lensUnwarp inverts lensWarp', () => {
+    for (const [x, y] of [[0, 0], [0.3, -0.2], [-0.45, 0.3], [0.1, 0.35]]) {
+      const [wx, wy] = lensWarp(x, y, lens)
+      const [ux, uy] = lensUnwarp(wx, wy, lens)
+      expect(ux).toBeCloseTo(x, 5)
+      expect(uy).toBeCloseTo(y, 5)
+    }
+  })
+  it('round-trips screen <-> photo coordinates with lens correction on', () => {
+    const g = { ...DEFAULT_GEOMETRY, rotate90: 1 as const, straighten: 4 }
+    const src = { w: 3000, h: 2000 }
+    const [sx, sy] = outputToSource(0.3, 0.6, g, src, lens)
+    const [u, v] = sourceToOutput(sx, sy, g, src, lens)
+    expect(u).toBeCloseTo(0.3, 5)
+    expect(v).toBeCloseTo(0.6, 5)
+  })
+})
