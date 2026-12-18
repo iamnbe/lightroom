@@ -34,13 +34,14 @@ import { PresetsPanel } from './PresetsPanel'
 import { Slider } from './Slider'
 import { useZoom } from './useZoom'
 import { Toggle } from './Toggle'
+import { resetTab, tabEdited, type EditTab } from '../engine/tabs'
 import { FocusOverlay } from './FocusOverlay'
 import { BOKEH_SHAPES, bokehIcon } from '../engine/lensblur'
 import { WB_PRESETS, autoTone, autoWhiteBalance, neutralizeColor, sampleAt, samplePixels } from '../engine/auto'
 
 const PREVIEW_EDGE = 2048
 
-type Tab = 'presets' | 'light' | 'curve' | 'color' | 'effects' | 'blur' | 'masks' | 'heal' | 'crop'
+type Tab = EditTab
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'presets', label: 'Preset', icon: 'presets' },
   { id: 'light', label: 'Cahaya', icon: 'light' },
@@ -52,6 +53,18 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'heal', label: 'Hapus', icon: 'heal' },
   { id: 'crop', label: 'Potong', icon: 'crop' },
 ]
+
+const TAB_TITLE: Record<Tab, string> = {
+  presets: 'Preset',
+  light: 'Cahaya',
+  curve: 'Kurva tone',
+  color: 'Warna',
+  effects: 'Efek',
+  blur: 'Blur lensa',
+  masks: 'Masker',
+  heal: 'Hapus objek',
+  crop: 'Potong & geometri',
+}
 
 const ASPECTS: { label: string; value: number | null | 'orig' }[] = [
   { label: 'Bebas', value: null },
@@ -156,6 +169,38 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     if (cropMode) resetZoom()
   }, [cropMode, resetZoom])
   const renderZoom = cropMode ? 1 : zoom.settled
+
+  // press and hold on the photo itself to see the original
+  const holdTimer = useRef(0)
+  const holdStart = useRef<{ x: number; y: number; n: number } | null>(null)
+  const stopHold = () => {
+    clearTimeout(holdTimer.current)
+    holdStart.current = null
+  }
+  const stageHandlers = {
+    onPointerDown: (e: React.PointerEvent) => {
+      zoom.handlers.onPointerDown(e)
+      const n = (holdStart.current?.n ?? 0) + 1
+      if (n > 1 || e.target !== canvasRef.current) return stopHold()
+      holdStart.current = { x: e.clientX, y: e.clientY, n }
+      holdTimer.current = window.setTimeout(() => setComparing(true), 380)
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      zoom.handlers.onPointerMove(e)
+      const h = holdStart.current
+      if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 8) stopHold()
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      zoom.handlers.onPointerUp(e)
+      stopHold()
+      setComparing(false)
+    },
+    onPointerCancel: (e: React.PointerEvent) => {
+      zoom.handlers.onPointerCancel(e)
+      stopHold()
+      setComparing(false)
+    },
+  }
 
   // ---------- render ----------
   const frameReq = useRef(0)
@@ -459,6 +504,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
           <Icon name="back" />
         </button>
         <div className="topbar-title">{photo?.name ?? ''}</div>
+        <div className="topbar-group">
         <button className="icon-btn" onClick={undo} disabled={!hist.past.length} aria-label="Urungkan">
           <Icon name="undo" />
         </button>
@@ -480,9 +526,10 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         <button className="icon-btn accent" onClick={() => setExporting(true)} aria-label="Ekspor" disabled={!ready}>
           <Icon name="export" />
         </button>
+        </div>
       </header>
 
-      <div className="stage" ref={stageRef} {...(cropMode ? {} : zoom.handlers)}>
+      <div className="stage" ref={stageRef} {...(cropMode ? {} : stageHandlers)} onContextMenu={(e) => e.preventDefault()}>
         {error && <div className="stage-msg">{error}</div>}
         {!ready && !error && <div className="stage-msg">Memuat…</div>}
         <div
@@ -556,7 +603,15 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
       </div>
 
       <div className="panel">
-        <div className="panel-body">
+        <div className="panel-head">
+          <span className="panel-title">{TAB_TITLE[tab]}</span>
+          {tab !== 'presets' && tabEdited(tab, state) && (
+            <button className="reset-chip" onClick={() => setHist((h) => H.apply(h, resetTab(tab, h.present)))}>
+              <Icon name="reset" size={14} /> Reset
+            </button>
+          )}
+        </div>
+        <div className="panel-body" key={tab}>
           {tab === 'presets' && <PresetsPanel current={state} onApply={applyPreset} builtIn={BUILT_IN_PRESETS} />}
           {tab === 'light' && (
             <>
@@ -836,12 +891,21 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         </div>
         <nav className="tabs">
           {TABS.map((t) => (
-            <button key={t.id} className={tab === t.id ? 'tab on' : 'tab'} onClick={() => {
-              setTab(t.id)
-              setPicking(false)
-            }}>
-              <Icon name={t.icon} size={20} />
+            <button
+              key={t.id}
+              className={tab === t.id ? 'tab on' : 'tab'}
+              aria-current={tab === t.id ? 'page' : undefined}
+              onClick={(e) => {
+                setTab(t.id)
+                setPicking(false)
+                e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+              }}
+            >
+              <span className="tab-icon">
+                <Icon name={t.icon} size={20} />
+              </span>
               <span>{t.label}</span>
+              <i className={tabEdited(t.id, state) ? 'tab-dot on' : 'tab-dot'} />
             </button>
           ))}
         </nav>

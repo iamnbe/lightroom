@@ -41,3 +41,22 @@ describe('auto tone', () => {
     expect(bright.exposure!).toBeLessThan(0)
   })
 })
+
+import { defaultEditState } from '../adjustments'
+import { resetTab, tabEdited } from '../tabs'
+
+describe('tab edit markers', () => {
+  it('flags and resets only the touched tab', () => {
+    const s = defaultEditState()
+    s.adjustments.exposure = 1
+    s.adjustments.glow = 30
+    s.lensBlur.amount = 40
+    expect(tabEdited('light', s)).toBe(true)
+    expect(tabEdited('effects', s)).toBe(true)
+    expect(tabEdited('blur', s)).toBe(true)
+    expect(tabEdited('color', s)).toBe(false)
+    const r = resetTab('light', s)
+    expect(tabEdited('light', r)).toBe(false)
+    expect(r.adjustments.glow).toBe(30)
+  })
+})

@@ -21,7 +21,8 @@ Semua pemrosesan dilakukan di GPU (WebGL2), foto asli tidak pernah diubah, dan e
 - Potong & putar: rasio (bebas, asli, 1:1, 4:5, 3:2, 16:9, 9:16), luruskan ±45°, putar 90°, balik
 - Zoom preview: cubit (pinch) dua jari, scroll/Ctrl+scroll di desktop, ketuk dua kali untuk 250% ↔ pas layar; geser satu jari saat di-zoom
 - Slider di HP hanya bergerak kalau bulatannya dipegang, jadi menggulir panel tidak mengubah nilai
-- Tahan tombol bandingkan untuk melihat foto asli
+- Tahan tombol bandingkan, atau tahan jari di foto, untuk melihat foto asli
+- Tampilan: panel bergaya lembar dengan judul + tombol Reset per tab, titik penanda di tab yang sudah diedit, gelembung nilai saat menggeser slider, ketuk dua kali bulatan slider untuk reset, animasi halus
 - Histogram langsung
 - Preset bawaan + simpan preset sendiri
 - Urungkan / ulangi (Ctrl/Cmd+Z, Shift untuk ulangi)
