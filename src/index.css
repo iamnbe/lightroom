@@ -109,11 +109,16 @@ h1, h2 { margin: 0; }
 .slider-label.active { color: #fff; }
 .slider-value { color: #cfcfcf; font-variant-numeric: tabular-nums; }
 .slider-hit { padding: 13px 0; touch-action: pan-y; cursor: ew-resize; outline: none; }
-.slider-track { position: relative; height: 2px; border-radius: 2px; background: #5a5a5a; }
+.slider-track { position: relative; height: 2px; }
+.slider-line {
+  position: absolute; inset: 0; border-radius: 2px; background: rgba(255, 255, 255, .3);
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--at) - 14px), transparent 0, transparent calc(var(--at) + 14px), #000 0);
+  mask-image: linear-gradient(90deg, #000 calc(var(--at) - 14px), transparent 0, transparent calc(var(--at) + 14px), #000 0);
+}
 .slider-fill { position: absolute; top: 0; bottom: 0; background: var(--ring); transition: background .15s; }
 .slider-thumb {
   position: absolute; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; touch-action: none;
-  background: var(--panel); border: 2px solid var(--ring); box-shadow: 0 0 0 4px var(--panel); transition: transform .2s var(--ease-out), border-color .15s;
+  border: 2px solid var(--ring); transition: transform .2s var(--ease-out), border-color .15s;
 }
 /* big invisible grab area that blocks scrolling only once grabbed */
 .slider-thumb::before { content: ''; position: absolute; inset: -14px; border-radius: 50%; }
@@ -169,8 +174,10 @@ h1, h2 { margin: 0; }
 @media (min-width: 900px) and (min-aspect-ratio: 1/1) {
   .editor { display: grid; grid-template-columns: 1fr 360px; grid-template-rows: auto 1fr; }
   .editor .topbar { grid-column: 1 / -1; }
-  .panel { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .panel { border-left: 1px solid var(--line); display: flex; flex-direction: column-reverse; justify-content: flex-end; min-height: 0; }
+  .options { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .panel-body { height: auto; flex: 1; }
+  .nav-rows { display: flex; flex-direction: column; }
   .modes { order: -2; border-top: 0; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
   .tabs { order: -1; padding: 8px; }
   .tab { flex-basis: 44px; }
@@ -272,6 +279,46 @@ h1, h2 { margin: 0; }
 .outline-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 1px solid #4c4c4c; border-radius: 4px; font-size: 14px; color: #dcdcdc; transition: background .2s, border-color .2s; }
 .outline-btn.on { position: relative; background: var(--accent); border-color: var(--accent); color: #fff; }
 .switch-card { margin: 14px 0 6px; padding: 9px 14px; background: #121212; border: 1px solid #3c3c3c; border-radius: 6px; }
+
+/* ---------- phone: the photo has the screen, controls float over it ---------- */
+.floating { position: relative; }
+.floating .stage { position: absolute; inset: 0; }
+.floating .topbar {
+  position: absolute; z-index: 2; inset: 0 0 auto; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .62), rgba(0, 0, 0, 0));
+}
+.floating .topbar > * { pointer-events: auto; }
+.floating .topbar-title { pointer-events: none; color: rgba(255, 255, 255, .82); text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+.floating .topbar svg { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
+.floating .panel { position: absolute; z-index: 2; inset: auto 0 0; padding-bottom: 0; background: none; }
+.floating .options { background: rgba(22, 22, 22, .74); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); animation: optionsIn .32s var(--ease-out); }
+.floating .nav-rows { background: rgba(28, 28, 28, .9); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); padding-bottom: var(--safe-bottom); }
+.floating .panel-head { padding-right: 6px; gap: 8px; }
+.floating .panel-title { flex: 1; }
+.floating .panel-body { height: auto; max-height: min(38vh, 300px); }
+.floating .compact .panel-body { max-height: 172px; }
+.floating .compact .panel-body > .seg { margin-top: 0 !important; }
+.floating .histogram, .floating .badge { top: calc(var(--top) + 6px); }
+.floating .zoom-pill { bottom: calc(var(--nav) + 12px); }
+.floating .pick-hint { top: calc(var(--top) + 6px); }
+@keyframes optionsIn { from { opacity: 0; transform: translateY(18px); } }
+
+/* while a value changes only the control in use stays */
+.floating .topbar, .floating .histogram, .floating .panel, .floating .options, .floating .nav-rows { transition: opacity .2s ease, background .2s ease, transform .35s var(--ease-out); }
+.floating .panel :where(*) { transition: opacity .2s ease; }
+.floating.adjusting .topbar, .floating.adjusting .histogram, .floating.comparing .histogram,
+.floating.adjusting .nav-rows, .floating.comparing .panel { opacity: 0; }
+.floating.adjusting .options { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.floating.adjusting .options :not([data-live]):not(:has([data-live])):not([data-live] *) { opacity: 0; }
+.floating .slider { position: relative; }
+.floating .slider[data-live]::before { content: ''; position: absolute; inset: -3px -12px; border-radius: 12px; background: rgba(18, 18, 18, .6); }
+/* the live row already shows the value, and the panel would clip the bubble */
+.floating .options .slider-bubble { display: none; }
+.floating .slider[data-live] > * { position: relative; }
+
+.floating.bare .topbar { opacity: 0; pointer-events: none; transform: translateY(-12px); }
+.floating.bare .topbar > * { pointer-events: none; }
+.floating.bare .panel { opacity: 0; pointer-events: none; transform: translateY(24px); }
 
 /* ---------- screen transitions ---------- */
 ::view-transition-group(root) { animation-duration: .35s; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   DEFAULT_ADJUSTMENTS,
   SLIDER_GROUPS,
@@ -83,6 +83,17 @@ const ASPECTS: { label: string; value: number | null | 'orig' }[] = [
   { label: '9:16', value: 9 / 16 },
 ]
 
+/** Wide windows keep the options docked beside the photo. Same query as in index.css. */
+const DOCKED = '(min-width: 900px) and (min-aspect-ratio: 1/1)'
+const subscribeDocked = (cb: () => void) => {
+  const m = window.matchMedia(DOCKED)
+  m.addEventListener('change', cb)
+  return () => m.removeEventListener('change', cb)
+}
+/** The control under the finger, which stays visible while everything else fades. */
+const LIVE_CONTROL = '.slider, .wheel, .curve-svg'
+const TAP_DELAY_MS = 300
+
 const equalState = (a: EditState, b: EditState) => JSON.stringify(a) === JSON.stringify(b)
 
 interface Props {
@@ -103,6 +114,16 @@ export function Editor({ photoId, preview, onClose }: Props) {
   const [tab, setTab] = useState<Tab>('light')
   const [adjustTab, setAdjustTab] = useState<AdjustTab>('light')
   const [comparing, setComparing] = useState(false)
+  const docked = useSyncExternalStore(subscribeDocked, () => window.matchMedia(DOCKED).matches)
+  /** On phones the options float over the photo, and only after a tool is tapped. */
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  /** A value is being changed right now: get everything out of the way of the photo. */
+  const [adjusting, setAdjusting] = useState(false)
+  const [bare, setBare] = useState(false)
+  const topRef = useRef<HTMLElement>(null)
+  const navRef = useRef<HTMLDivElement>(null)
+  const optionsRef = useRef<HTMLDivElement>(null)
+  const [bars, setBars] = useState({ top: 0, nav: 0, restNav: 0, options: 0 })
   const [stageSize, setStageSize] = useState<Size>({ w: 1, h: 1 })
   const [srcSize, setSrcSize] = useState<Size>({ w: preview?.width ?? 1, h: preview?.height ?? 1 })
   const [histogram, setHistogram] = useState<ReturnType<Renderer['histogram']>>(null)
@@ -127,6 +148,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
   const [lastAutoWb, setLastAutoWb] = useState<string | null>(null)
   const state = hist.present
   const cropMode = tab === 'crop'
+  const showOptions = docked || (optionsOpen && !picking)
 
   // ---------- load ----------
   useEffect(() => {
@@ -170,6 +192,23 @@ export function Editor({ photoId, preview, onClose }: Props) {
 
   // ---------- layout ----------
   useLayoutEffect(() => {
+    const measure = () => {
+      const nav = navRef.current?.offsetHeight ?? 0
+      setBars((b) => ({
+        top: topRef.current?.offsetHeight ?? 0,
+        nav,
+        // some tools have one row less; the photo should not move because of that
+        restNav: Math.max(b.restNav, nav),
+        options: optionsRef.current?.offsetHeight ?? 0,
+      }))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    for (const r of [topRef, navRef, optionsRef]) if (r.current) ro.observe(r.current)
+    return () => ro.disconnect()
+  }, [showOptions])
+
+  useLayoutEffect(() => {
     const el = stageRef.current
     if (!el) return
     const measure = () => setStageSize({ w: el.clientWidth, h: el.clientHeight })
@@ -181,16 +220,29 @@ export function Editor({ photoId, preview, onClose }: Props) {
 
   const oriented = orientedSize(srcSize, state.geometry.rotate90)
   const frame: Size = cropMode ? oriented : outputSize(srcSize, state.geometry)
-  // edge to edge on a phone; cropping needs room for the corner handles
-  const pad = cropMode ? 20 : stageSize.w > 700 ? 24 : 0
-  const fit = Math.min((stageSize.w - pad * 2) / frame.w, (stageSize.h - pad * 2) / frame.h)
+  // On a phone the photo gets the whole screen and the controls float over it.
+  // Cropping is the exception: every corner handle has to stay reachable.
+  const clear =
+    docked ? { top: 0, bottom: 0 } : cropMode ? { top: bars.top, bottom: bars.nav + (showOptions ? bars.options : 0) } : { top: 0, bottom: 0 }
+  const pad = cropMode ? 20 : docked ? 24 : 0
+  const fit = Math.max(
+    0.001,
+    Math.min((stageSize.w - pad * 2) / frame.w, (stageSize.h - clear.top - clear.bottom - pad * 2) / frame.h),
+  )
   const cssW = Math.max(1, Math.floor(frame.w * fit))
   const cssH = Math.max(1, Math.floor(frame.h * fit))
+  // shorter photos sit in the space between the bars, and move up to stay clear of open options; taller ones slide under
+  const restBottom = stageSize.h - bars.restNav
+  const restTop = cropMode
+    ? clear.top + (stageSize.h - clear.top - clear.bottom - cssH) / 2
+    : Math.max(0, Math.min((bars.top + restBottom - cssH) / 2, restBottom - (showOptions ? bars.options : 0) - cssH))
+  const offsetY = docked ? 0 : Math.round(restTop - (stageSize.h - cssH) / 2)
 
   // ---------- zoom ----------
   const zoom = useZoom(stageRef, {
     content: { w: cssW, h: cssH },
     stage: stageSize,
+    offsetY,
     canPan: (t) => t === canvasRef.current || t === stageRef.current || !!(t as Element | null)?.closest?.('.focus-overlay'),
   })
   const resetZoom = zoom.reset
@@ -202,13 +254,28 @@ export function Editor({ photoId, preview, onClose }: Props) {
   // press and hold on the photo itself to see the original
   const holdTimer = useRef(0)
   const holdStart = useRef<{ x: number; y: number; n: number } | null>(null)
+  const lastDown = useRef(0)
+  const doubleTap = useRef(false)
   const stopHold = () => {
     clearTimeout(holdTimer.current)
     holdStart.current = null
   }
+  // a single tap on the photo closes the options, or hides the bars when nothing is open
+  const tapTimer = useRef(0)
+  useEffect(() => () => clearTimeout(tapTimer.current), [])
+  const tapPhoto = () => {
+    if (docked) return
+    tapTimer.current = window.setTimeout(() => {
+      if (optionsOpen) setOptionsOpen(false)
+      else setBare((v) => !v)
+    }, TAP_DELAY_MS)
+  }
   const stageHandlers = {
     onPointerDown: (e: React.PointerEvent) => {
       zoom.handlers.onPointerDown(e)
+      clearTimeout(tapTimer.current)
+      doubleTap.current = e.timeStamp - lastDown.current < TAP_DELAY_MS
+      lastDown.current = e.timeStamp
       const n = (holdStart.current?.n ?? 0) + 1
       if (n > 1 || e.target !== canvasRef.current) return stopHold()
       holdStart.current = { x: e.clientX, y: e.clientY, n }
@@ -221,6 +288,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
     },
     onPointerUp: (e: React.PointerEvent) => {
       zoom.handlers.onPointerUp(e)
+      if (holdStart.current && !comparing && !doubleTap.current) tapPhoto()
       stopHold()
       setComparing(false)
     },
@@ -362,8 +430,20 @@ export function Editor({ photoId, preview, onClose }: Props) {
   }, [onClose, photoId, srcSize, resetZoom])
 
   // ---------- edit helpers ----------
-  const begin = () => {}
-  const end = () => setHist((h) => H.endGesture(h, equalState))
+  const pressed = useRef<Element | null>(null)
+  const begin = () => {
+    pressed.current?.setAttribute('data-live', '')
+    setAdjusting(true)
+  }
+  const stopAdjusting = () => {
+    pressed.current?.removeAttribute('data-live')
+    pressed.current = null
+    setAdjusting(false)
+  }
+  const end = () => {
+    stopAdjusting()
+    setHist((h) => H.endGesture(h, equalState))
+  }
   const previewAdj = (key: AdjustmentKey, v: number) =>
     setHist((h) => H.preview(h, { ...h.present, adjustments: { ...h.present.adjustments, [key]: v } }))
   const applyAdj = (patch: Partial<typeof state.adjustments>) =>
@@ -538,15 +618,26 @@ export function Editor({ photoId, preview, onClose }: Props) {
   })
   const mode = modeOf(tab)
   const openTab = (t: Tab) => {
+    // tapping the open tool again puts its options away
+    setOptionsOpen(t !== tab || picking || !optionsOpen)
     setTab(t)
     if (isAdjustTab(t)) setAdjustTab(t)
     setPicking(false)
   }
+  const openMode = (m: Mode) => {
+    if (m !== 'adjust') return openTab(m)
+    setTab(adjustTab)
+    setPicking(false)
+    setOptionsOpen(false)
+  }
   const exportName = useMemo(() => (photo?.name ?? 'foto').replace(/\.[^.]+$/, '') + '-kilau', [photo])
 
   return (
-    <div className="editor">
-      <header className="topbar">
+    <div
+      className={['editor', docked ? 'docked' : 'floating', adjusting && 'adjusting', comparing && 'comparing', bare && !docked && 'bare'].filter(Boolean).join(' ')}
+      style={{ '--top': `${bars.top}px`, '--nav': `${bars.nav}px` } as React.CSSProperties}
+    >
+      <header className="topbar" ref={topRef}>
         <button className="icon-btn" onClick={close} aria-label="Kembali">
           <Icon name="back" />
         </button>
@@ -576,7 +667,11 @@ export function Editor({ photoId, preview, onClose }: Props) {
         </div>
       </header>
 
-      <div className="stage" ref={stageRef} {...(cropMode ? {} : stageHandlers)} onContextMenu={(e) => e.preventDefault()}>
+      <div className="stage" ref={stageRef}
+        onPointerDownCapture={(e) => (e.target as Element).closest('.mask-overlay.paint') && setAdjusting(true)}
+        onPointerUpCapture={() => adjusting && stopAdjusting()}
+        onPointerCancelCapture={() => adjusting && stopAdjusting()}
+        {...(cropMode ? {} : stageHandlers)} onContextMenu={(e) => e.preventDefault()}>
         {error && <div className="stage-msg">{error}</div>}
         {!ready && !error && !preview && <div className="stage-msg">Memuat…</div>}
         <div
@@ -586,7 +681,11 @@ export function Editor({ photoId, preview, onClose }: Props) {
             width: cssW,
             height: cssH,
             viewTransitionName: PHOTO_TRANSITION,
-            transform: cropMode ? undefined : `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.z})`,
+            // glide when options open or close, but follow the fingers exactly while zoomed
+            transition: ready && !cropMode && zoom.view.z === 1 ? 'transform .35s var(--ease-out)' : undefined,
+            transform: cropMode
+              ? `translateY(${offsetY}px)`
+              : `translate(${zoom.view.x}px, ${zoom.view.y + offsetY * zoom.view.z}px) scale(${zoom.view.z})`,
           }}
         >
           <canvas ref={canvasRef} style={{ width: cssW, height: cssH, visibility: ready ? 'visible' : 'hidden' }} />
@@ -605,7 +704,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
               onEnd={end}
             />
           )}
-          {tab === 'blur' && lb.focus === 'point' && ready && !comparing && !picking && (
+          {tab === 'blur' && showOptions && lb.focus === 'point' && ready && !comparing && !picking && (
             <FocusOverlay lensBlur={lb} geometry={g} src={srcSize} lens={state.lens} css={{ w: cssW, h: cssH }} onPick={pickFocus} />
           )}
           {picking && ready && (
@@ -633,6 +732,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
               onStart={begin}
               onChange={(crop) => previewGeom({ crop })}
               onEnd={() => {
+                stopAdjusting()
                 setHist((h) => {
                   const gg = h.present.geometry
                   const fitted = fitCropToStraighten(clampCrop(gg.crop), gg.straighten, oriented)
@@ -648,15 +748,26 @@ export function Editor({ photoId, preview, onClose }: Props) {
             {Math.round(zoom.view.z * 100)}% <span>· Pas</span>
           </button>
         )}
-        {!cropMode && <Histogram data={histogram} />}
+        {!cropMode && showOptions && <Histogram data={histogram} />}
       </div>
 
-      <div className="panel">
+      <div
+        className="panel"
+        onPointerDownCapture={(e) => {
+          pressed.current = (e.target as Element).closest(LIVE_CONTROL)
+        }}
+      >
+        {showOptions && <div className={cropMode ? 'options compact' : 'options'} ref={optionsRef}>
         <div className="panel-head">
           <span className="panel-title">{TAB_TITLE[tab]}</span>
           {tab !== 'presets' && tabEdited(tab, state) && (
             <button className="reset-chip" onClick={() => setHist((h) => H.apply(h, resetTab(tab, h.present)))}>
               <Icon name="reset" size={14} /> Reset
+            </button>
+          )}
+          {!docked && (
+            <button className="icon-btn" onClick={() => setOptionsOpen(false)} aria-label="Tutup opsi">
+              <Icon name="chevron" size={20} />
             </button>
           )}
         </div>
@@ -940,6 +1051,8 @@ export function Editor({ photoId, preview, onClose }: Props) {
             </div>
           )}
         </div>
+        </div>}
+        <div className="nav-rows" ref={navRef}>
         {mode === 'adjust' && (
           <nav className="tabs" aria-label="Penyesuaian">
             <button className="tab" onClick={runAuto} disabled={!ready}>
@@ -950,8 +1063,8 @@ export function Editor({ photoId, preview, onClose }: Props) {
             {TABS.map((t) => (
               <button
                 key={t.id}
-                className={tab === t.id ? 'tab on' : 'tab'}
-                aria-current={tab === t.id ? 'page' : undefined}
+                className={tab === t.id && (docked || optionsOpen) ? 'tab on' : 'tab'}
+                aria-expanded={docked ? undefined : tab === t.id && optionsOpen}
                 onClick={(e) => {
                   openTab(t.id)
                   e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
@@ -972,13 +1085,14 @@ export function Editor({ photoId, preview, onClose }: Props) {
               aria-current={mode === m.id ? 'page' : undefined}
               aria-label={m.label}
               title={m.label}
-              onClick={() => openTab(m.id === 'adjust' ? adjustTab : m.id)}
+              onClick={() => openMode(m.id)}
             >
               <Icon name={m.icon} size={25} />
               <i className={modeEdited(m.id, state) ? 'tab-dot on' : 'tab-dot'} />
             </button>
           ))}
         </nav>
+        </div>
       </div>
 
       {exporting && photo && (
