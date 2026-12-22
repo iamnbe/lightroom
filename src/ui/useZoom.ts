@@ -142,7 +142,8 @@ export function useZoom(stageRef: React.RefObject<HTMLDivElement | null>, { cont
     if (canPanRef.current(e.target)) {
       gesture.current = { kind: 'pan', start: viewRef.current, dist: 0, mid: p, moved: false }
       try {
-        stageRef.current?.setPointerCapture(e.pointerId)
+        // capture on what was touched, so a tap still ends on the overlay that saw it start
+        ;(e.target as Element).setPointerCapture(e.pointerId)
       } catch {
         /* ignore */
       }

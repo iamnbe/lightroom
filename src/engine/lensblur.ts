@@ -24,6 +24,9 @@ export const DEFAULT_LENS_BLUR: LensBlur = {
   boost: 50,
 }
 
+/** Limits for the radius of the sharp area. */
+export const FOCUS_SIZE = { min: 0.02, max: 0.6 }
+
 export const BOKEH_SHAPES: { id: BokehShape; label: string }[] = [
   { id: 'circle', label: 'Lingkaran' },
   { id: 'bubble', label: 'Gelembung' },
