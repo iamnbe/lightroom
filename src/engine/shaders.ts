@@ -31,28 +31,91 @@ void main() {
   outColor = c;
 }`
 
+/** Bright-pass for glow: what is above the threshold, in linear light. 16 taps so small lights never flicker or go blocky. */
+export const GLOW_BRIGHT_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+uniform float uLod;
+uniform float uThreshold;
+vec3 bright(vec2 uv) {
+  vec3 c = pow(max(textureLod(uTex, uv, uLod).rgb, 0.0), vec3(2.2));
+  float y = max(c.r, max(c.g, c.b));
+  float knee = 0.12;
+  float soft = clamp(y - uThreshold + knee, 0.0, 2.0 * knee);
+  soft = soft * soft / (4.0 * knee + 1e-4);
+  return c * clamp(max(soft, y - uThreshold) / max(y, 1e-4), 0.0, 1.0);
+}
+void main() {
+  vec3 acc = vec3(0.0);
+  for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++)
+      acc += bright(vUv + (vec2(float(i), float(j)) - 1.5) * 0.25 * uTexel);
+  outColor = vec4(acc / 16.0, 1.0);
+}`
+
+/** Halve a glow layer with a wide 13-tap filter. */
+export const GLOW_DOWN_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+vec3 t(float x, float y) { return textureLod(uTex, vUv + vec2(x, y) * uTexel, 0.0).rgb; }
+void main() {
+  vec3 c = t(0.0, 0.0) * 0.125;
+  c += (t(-1.0, -1.0) + t(1.0, -1.0) + t(-1.0, 1.0) + t(1.0, 1.0)) * 0.125;
+  c += (t(-2.0, 0.0) + t(2.0, 0.0) + t(0.0, -2.0) + t(0.0, 2.0)) * 0.0625;
+  c += (t(-2.0, -2.0) + t(2.0, -2.0) + t(-2.0, 2.0) + t(2.0, 2.0)) * 0.03125;
+  outColor = vec4(c, 1.0);
+}`
+
+/** Enlarge a glow layer with a tent filter (plain enlarging shows squares) and add the next sharper one. */
+export const GLOW_UP_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uLow;
+uniform sampler2D uHigh;
+uniform vec2 uTexel; // of uLow
+uniform vec2 uMix;   // weight of uLow, uHigh
+vec3 t(float x, float y) { return textureLod(uLow, vUv + vec2(x, y) * uTexel, 0.0).rgb; }
+void main() {
+  vec3 c = t(0.0, 0.0) * 4.0;
+  c += (t(-1.0, 0.0) + t(1.0, 0.0) + t(0.0, -1.0) + t(0.0, 1.0)) * 2.0;
+  c += t(-1.0, -1.0) + t(1.0, -1.0) + t(-1.0, 1.0) + t(1.0, 1.0);
+  outColor = vec4(c / 16.0 * uMix.x + textureLod(uHigh, vUv, 0.0).rgb * uMix.y, 1.0);
+}`
+
+/** One pass of a fading light trail: 8 taps back toward the light. */
+export const GLOW_TRAIL_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform vec2 uStep;
+uniform float uFade;
+uniform float uGain;
+void main() {
+  vec3 c = vec3(0.0);
+  float w = 1.0;
+  for (int i = 0; i < 8; i++) {
+    vec2 p = vUv - uStep * float(i);
+    // nothing shines in from outside the photo
+    vec2 inside = step(vec2(0.0), p) * step(p, vec2(1.0));
+    c += textureLod(uTex, p, 0.0).rgb * w * inside.x * inside.y;
+    w *= uFade;
+  }
+  outColor = vec4(c * uGain, 1.0);
+}`
+
 /**
  * Noise reduction prepass (runs only when its sliders change).
  * Edge-aware (bilateral) filter on luminance plus a wider edge-aware blur on
  * chroma, done in YCbCr so color noise can be removed harder than detail.
  */
-/** Bright-pass for glow: what is above the threshold, in linear light. */
-export const GLOW_FRAG = /* glsl */ `#version 300 es
-precision highp float;
-in vec2 vUv;
-out vec4 outColor;
-uniform sampler2D uTex;
-uniform float uThreshold;
-void main() {
-  vec3 c = pow(max(texture(uTex, vUv).rgb, 0.0), vec3(2.2));
-  float y = max(c.r, max(c.g, c.b));
-  float knee = 0.12;
-  float soft = clamp(y - uThreshold + knee, 0.0, 2.0 * knee);
-  soft = soft * soft / (4.0 * knee + 1e-4);
-  float contrib = max(soft, y - uThreshold) / max(y, 1e-4);
-  outColor = vec4(c * contrib, 1.0);
-}`
-
 export const DENOISE_FRAG = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -131,9 +194,10 @@ uniform float uSharpen;
 uniform float uVignette;
 uniform float uGrain;
 uniform float uHdr;
-uniform float uGlow;         // 0..1
-uniform float uGlowSpread;   // 0..1
-uniform sampler2D uGlowTex;  // bright-pass, mipmapped, linear light
+uniform float uGlow;         // strength, 0 = off
+uniform vec3 uGlowTint;
+uniform bool uGlowMono;      // color comes from the tint only (halation)
+uniform sampler2D uGlowTex;  // blurred glow layer, linear light
 uniform float uLensBlur;     // max bokeh radius, fraction of the long edge (0 = off)
 uniform vec3 uBokeh[48];     // tap offsets in the unit disc + weight
 uniform float uBokehBoost;   // highlight bloom
@@ -399,15 +463,11 @@ void main() {
   lin *= wbGain(temp, tint);
   lin *= exp2(exposure);
   if (uGlow > 0.0) {
-    vec3 g = vec3(0.0);
-    float wsum = 0.0;
-    for (int k = 0; k < 6; k++) {
-      float fk = float(k);
-      float w = exp(-pow(fk - uGlowSpread * 5.0, 2.0) / 3.0) + 0.15;
-      g += textureLod(uGlowTex, uv, max(0.0, uTexLod - 2.0 + fk)).rgb * w;
-      wsum += w;
-    }
-    lin += g / wsum * uGlow * 3.0 * exp2(exposure);
+    vec3 g = texture(uGlowTex, uv).rgb;
+    if (uGlowMono) g = vec3(max(g.r, max(g.g, g.b)));
+    g *= uGlowTint * uGlow * exp2(exposure);
+    // rolls off instead of clipping, and leaves areas that are already white alone
+    lin += (1.0 - exp(-g)) * (1.0 - clamp(lin, 0.0, 1.0));
   }
   if (uUseLens && uLensB.w != 0.0) lin *= 1.0 + uLensB.w * dot(lp, lp) * 2.5;
   vec3 c = toGamma(lin);
@@ -511,6 +571,9 @@ void main() {
     float gy = dot(c, LUMA);
     c += n * uGrain * 0.16 * (0.4 + 0.6 * (1.0 - abs(2.0 * gy - 1.0)));
   }
+
+  // a hint of noise keeps wide glows on dark photos from showing bands
+  if (uGlow > 0.0) c += (hash(gl_FragCoord.xy * 0.37) - 0.5) / 255.0;
 
   if (uShowMask >= 0) c = mix(c, vec3(1.0, 0.18, 0.12), shown * 0.6);
 

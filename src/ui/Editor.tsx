@@ -7,6 +7,7 @@ import {
   type Crop,
   type EditState,
   type Geometry,
+  type SliderSpec,
 } from '../engine/adjustments'
 import { clampCrop, cropForAspect, fitCropToStraighten, orientedSize, outputSize, outputToSource, type Size } from '../engine/geometry'
 import * as H from '../engine/history'
@@ -38,6 +39,7 @@ import { modeEdited, modeOf, resetTab, tabEdited, isAdjustTab, type AdjustTab, t
 import { PHOTO_TRANSITION, transitionSettled } from './viewTransition'
 import { FocusOverlay } from './FocusOverlay'
 import { BOKEH_SHAPES, bokehIcon } from '../engine/lensblur'
+import { GLOW_STYLES, glowStyle, hasTrail } from '../engine/glow'
 import { WB_PRESETS, autoTone, autoWhiteBalance, neutralizeColor, sampleAt, samplePixels } from '../engine/auto'
 
 const PREVIEW_EDGE = 2048
@@ -93,6 +95,13 @@ const subscribeDocked = (cb: () => void) => {
 /** The control under the finger, which stays visible while everything else fades. */
 const LIVE_CONTROL = '.slider, .wheel, .curve-svg'
 const TAP_DELAY_MS = 300
+
+const SLIDER_FORMAT: Partial<Record<AdjustmentKey, (v: number) => string>> = {
+  exposure: (v) => (v > 0 ? '+' : '') + v.toFixed(2),
+  glowDirection: (v) => `${v}°`,
+}
+/** Halation's warmth runs from amber to red instead of cool to warm. */
+const HALATION_TRACK = 'linear-gradient(90deg,#e0a93a,#e0703a,#d93a2b)'
 
 const equalState = (a: EditState, b: EditState) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -611,6 +620,11 @@ export function Editor({ photoId, preview, onClose }: Props) {
     histogram && ({ rgb: histogram.l, r: histogram.r, g: histogram.g, b: histogram.b } as const)
 
   const selectedMask = state.masks.find((m) => m.id === maskId) ?? null
+  const sliderShown = ({ key }: SliderSpec) => {
+    if (key === 'vibrance' || key === 'saturation') return !a.mono
+    if (key === 'glowDirection' || key === 'glowSoftness') return hasTrail(glowStyle(a).id)
+    return true
+  }
   const groups = SLIDER_GROUPS.filter((x) => {
     if (tab === 'effects') return x.id === effectsView
     if (tab === 'color' && colorView !== 'basic') return false
@@ -884,8 +898,25 @@ export function Editor({ photoId, preview, onClose }: Props) {
           {groups.map((grp, gi) => (
             <div key={grp.id}>
               {groups.length > 1 && <div className="section-label" style={gi === 0 ? { marginTop: 4 } : undefined}>{grp.label}</div>}
-              {grp.id === 'glow' && <p className="hint" style={{ margin: '0 0 6px' }}>Cahaya terang memancar lembut, seperti lampu di malam hari.</p>}
-              {grp.sliders.filter((s) => !(a.mono && (s.key === 'vibrance' || s.key === 'saturation'))).map((s) => (
+              {grp.id === 'glow' && (
+                <>
+                  <div className="wb-row">
+                    <span className="wb-label">Gaya</span>
+                    <label className="select">
+                      <select value={GLOW_STYLES.indexOf(glowStyle(a))} onChange={(e) => applyAdj({ glowStyle: Number(e.target.value) })} aria-label="Gaya glow">
+                        {GLOW_STYLES.map((s, i) => (
+                          <option key={s.id} value={i}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <Icon name="chevron" size={16} />
+                    </label>
+                  </div>
+                  <p className="hint" style={{ margin: '0 0 6px' }}>{glowStyle(a).hint}</p>
+                </>
+              )}
+              {grp.sliders.filter(sliderShown).map((s) => (
               <Slider
                 key={s.key}
                 label={s.label}
@@ -893,8 +924,8 @@ export function Editor({ photoId, preview, onClose }: Props) {
                 min={s.min}
                 max={s.max}
                 step={s.step}
-                track={s.track}
-                format={s.key === 'exposure' ? (v) => (v > 0 ? '+' : '') + v.toFixed(2) : undefined}
+                track={s.key === 'glowWarmth' && glowStyle(a).id === 'halation' ? HALATION_TRACK : s.track}
+                format={SLIDER_FORMAT[s.key]}
                 onStart={begin}
                 neutral={DEFAULT_ADJUSTMENTS[s.key]}
                 onChange={(v) => previewAdj(s.key, v)}
