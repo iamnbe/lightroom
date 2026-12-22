@@ -3,17 +3,18 @@ import { isLensNeutral, lensParams } from './lens'
 import { MAX_MASKS, rasterizeStrokes, strokesSignature, type Mask } from './masks'
 import { buildCurveLut, COLOR_BANDS, GRADE_ZONES, hueTint, isGradingNeutral, isCurvesNeutral, isHslNeutral, type Curves, type HslBands } from './color'
 import { orientedSize, type Size } from './geometry'
-import { BLUR_FRAG, COPY_FRAG, DENOISE_FRAG, DEVELOP_FRAG, GLOW_FRAG, VERT } from './shaders'
+import { BLUR_FRAG, COPY_FRAG, DENOISE_FRAG, DEVELOP_FRAG, VERT } from './shaders'
 import { bokehTaps } from './lensblur'
+import { GlowPass, glowGain, glowStyle, glowTint } from './glow'
 
 const BLUR_LONG_EDGE = 256
 
-interface Program {
+export interface Program {
   prog: WebGLProgram
   uni: Map<string, WebGLUniformLocation | null>
 }
 
-interface Target {
+export interface Target {
   tex: WebGLTexture
   fbo: WebGLFramebuffer
   w: number
@@ -35,9 +36,9 @@ export class Renderer {
   private copy: Program
   private blur: Program
   private denoise: Program
-  private glowProg: Program
-  private glowTarget: Target | null = null
-  private glowKey = ''
+  private glow: GlowPass
+  /** Whether the GPU can draw into half-float textures (smoother glow gradients). */
+  private halfFloat: boolean
   private focusTex: WebGLTexture | null = null
   private focusKey = ''
   private bokehKey = ''
@@ -77,11 +78,12 @@ export class Renderer {
     }) as WebGL2RenderingContext | null
     if (!gl) throw new Error('WebGL2 tidak didukung di perangkat ini')
     this.gl = gl
+    this.halfFloat = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
     this.develop = this.makeProgram(DEVELOP_FRAG)
     this.copy = this.makeProgram(COPY_FRAG)
     this.blur = this.makeProgram(BLUR_FRAG)
     this.denoise = this.makeProgram(DENOISE_FRAG)
-    this.glowProg = this.makeProgram(GLOW_FRAG)
+    this.glow = new GlowPass(this)
     const vao = gl.createVertexArray()!
     gl.bindVertexArray(vao)
     const buf = gl.createBuffer()
@@ -97,7 +99,7 @@ export class Renderer {
     return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number
   }
 
-  private makeProgram(frag: string): Program {
+  makeProgram(frag: string): Program {
     const gl = this.gl
     const compile = (type: number, srcText: string) => {
       const sh = gl.createShader(type)!
@@ -119,16 +121,18 @@ export class Renderer {
     return { prog, uni: new Map() }
   }
 
-  private u(p: Program, name: string) {
+  u(p: Program, name: string) {
     if (!p.uni.has(name)) p.uni.set(name, this.gl.getUniformLocation(p.prog, name))
     return p.uni.get(name)!
   }
 
-  private makeTarget(w: number, h: number): Target {
+  /** `linear`: holds linear light. Without half-float support the GPU stores it sRGB-encoded instead. */
+  makeTarget(w: number, h: number, linear = false): Target {
     const gl = this.gl
     const tex = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_2D, tex)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    if (linear && this.halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null)
+    else gl.texImage2D(gl.TEXTURE_2D, 0, linear ? gl.SRGB8_ALPHA8 : gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -140,7 +144,7 @@ export class Renderer {
     return { tex, fbo, w, h }
   }
 
-  private freeTarget(t: Target | null) {
+  freeTarget(t: Target | null) {
     if (!t) return
     this.gl.deleteTexture(t.tex)
     this.gl.deleteFramebuffer(t.fbo)
@@ -197,7 +201,6 @@ export class Renderer {
     const gl = this.gl
     if (this.src) gl.deleteTexture(this.src)
     if (this.focusTex) gl.deleteTexture(this.focusTex)
-    this.freeTarget(this.glowTarget)
     const tex = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_2D, tex)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
@@ -214,7 +217,7 @@ export class Renderer {
     this.buildBlur()
   }
 
-  private drawTo(t: Target | null, w: number, h: number) {
+  drawTo(t: Target | null, w: number, h: number) {
     const gl = this.gl
     gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fbo : null)
     gl.viewport(0, 0, w, h)
@@ -312,10 +315,12 @@ export class Renderer {
     gl.uniform1i(this.u(p, 'uUseHsl'), useHsl ? 1 : 0)
     if (useHsl) gl.uniform3fv(this.u(p, 'uHsl'), hslUniform(state.hsl))
 
-    gl.uniform1f(this.u(p, 'uGlow'), a.glow / 100)
-    gl.uniform1f(this.u(p, 'uGlowSpread'), a.glowSpread / 100)
+    const glowTex = a.glow > 0 ? this.glow.texture : null
+    gl.uniform1f(this.u(p, 'uGlow'), glowTex ? (a.glow / 100) * glowGain(a) : 0)
+    gl.uniform3fv(this.u(p, 'uGlowTint'), glowTint(glowStyle(a).id, a.glowWarmth))
+    gl.uniform1i(this.u(p, 'uGlowMono'), glowStyle(a).id === 'halation' ? 1 : 0)
     gl.activeTexture(gl.TEXTURE7)
-    gl.bindTexture(gl.TEXTURE_2D, a.glow > 0 && this.glowTarget ? this.glowTarget.tex : this.emptyMaskTex())
+    gl.bindTexture(gl.TEXTURE_2D, glowTex ?? this.emptyMaskTex())
     gl.uniform1i(this.u(p, 'uGlowTex'), 7)
 
     const lb = state.lensBlur
@@ -357,34 +362,6 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0)
     this.focusKey = key
     return true
-  }
-
-  /** Bright-pass for glow at half resolution, mipmapped. */
-  private ensureGlow(a: Adjustments) {
-    if (a.glow <= 0) return
-    const key = `${this.srcVersion}:${a.glowRange}`
-    if (key === this.glowKey && this.glowTarget) return
-    const gl = this.gl
-    const w = Math.max(1, Math.round(this.srcSize.w / 2))
-    const h = Math.max(1, Math.round(this.srcSize.h / 2))
-    if (!this.glowTarget || this.glowTarget.w !== w || this.glowTarget.h !== h) {
-      this.freeTarget(this.glowTarget)
-      this.glowTarget = this.makeTarget(w, h)
-    }
-    const p = this.glowProg
-    gl.useProgram(p.prog)
-    gl.uniform1i(this.u(p, 'uFlipY'), 0)
-    gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, this.src)
-    gl.uniform1i(this.u(p, 'uTex'), 0)
-    // range 0 → only the brightest highlights, 100 → most of the image
-    gl.uniform1f(this.u(p, 'uThreshold'), 0.92 - (a.glowRange / 100) * 0.8)
-    this.drawTo(this.glowTarget, w, h)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.bindTexture(gl.TEXTURE_2D, this.glowTarget.tex)
-    gl.generateMipmap(gl.TEXTURE_2D)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-    this.glowKey = key
   }
 
   setSubjectRaster(key: string, img: TexImageSource) {
@@ -526,7 +503,7 @@ export class Renderer {
     if (!this.src || !this.blurA) return
     this.ensureHeals(state.heals)
     this.ensureDenoise(state.adjustments)
-    this.ensureGlow(state.adjustments)
+    this.glow.update(this.src, this.srcSize, this.srcVersion, state.adjustments, state.geometry)
     const gl = this.gl
     const w = this.canvas.width
     const h = this.canvas.height
@@ -586,7 +563,7 @@ export class Renderer {
     if (!this.src || !this.blurA) return null
     this.ensureHeals(state.heals)
     this.ensureDenoise(state.adjustments)
-    this.ensureGlow(state.adjustments)
+    this.glow.update(this.src, this.srcSize, this.srcVersion, state.adjustments, state.geometry)
     const gl = this.gl
     const g = state.geometry
     const o = orientedSize(this.srcSize, g.rotate90)
@@ -634,6 +611,7 @@ export class Renderer {
     this.freeTarget(this.blurB)
     this.freeTarget(this.histTarget)
     this.freeTarget(this.denoised)
+    this.glow.free()
     gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
 }

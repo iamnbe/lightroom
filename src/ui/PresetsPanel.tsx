@@ -12,7 +12,7 @@ interface Props {
 }
 
 const look = (p: Pick<Preset, 'adjustments' | 'hsl' | 'curves' | 'grading'>) =>
-  JSON.stringify([p.adjustments, p.hsl ?? defaultHsl(), p.curves ?? defaultCurves(), p.grading ?? defaultGrading()])
+  JSON.stringify([{ ...DEFAULT_ADJUSTMENTS, ...p.adjustments }, p.hsl ?? defaultHsl(), p.curves ?? defaultCurves(), p.grading ?? defaultGrading()])
 
 export function PresetsPanel({ current, builtIn, onApply }: Props) {
   const [mine, setMine] = useState<Preset[]>([])

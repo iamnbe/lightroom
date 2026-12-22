@@ -29,6 +29,10 @@ export interface Adjustments {
   glow: number // 0..100
   glowRange: number // 0..100: how much of the image glows (lower threshold)
   glowSpread: number // 0..100: size of the glow
+  glowStyle: number // index into GLOW_STYLES
+  glowWarmth: number // -100..100 (cool..warm; amber..red for halation)
+  glowDirection: number // -180..180 degrees, trail styles only
+  glowSoftness: number // 0..100, trail styles only
 }
 
 export interface Crop {
@@ -96,6 +100,10 @@ export const DEFAULT_ADJUSTMENTS: Adjustments = {
   glow: 0,
   glowRange: 50,
   glowSpread: 50,
+  glowStyle: 0,
+  glowWarmth: 0,
+  glowDirection: 0,
+  glowSoftness: 50,
 }
 
 export const FULL_CROP: Crop = { x: 0, y: 0, w: 1, h: 1 }
@@ -198,6 +206,9 @@ export const SLIDER_GROUPS: SliderGroup[] = [
       { key: 'glow', label: 'Glow', min: 0, max: 100, step: 1 },
       { key: 'glowRange', label: 'Jangkauan', min: 0, max: 100, step: 1 },
       { key: 'glowSpread', label: 'Sebaran', min: 0, max: 100, step: 1 },
+      { key: 'glowWarmth', label: 'Kehangatan', min: -100, max: 100, step: 1, track: 'linear-gradient(90deg,#6f9be0,#d8d8d8,#e0a93a)' },
+      { key: 'glowDirection', label: 'Arah', min: -180, max: 180, step: 1 },
+      { key: 'glowSoftness', label: 'Kelembutan', min: 0, max: 100, step: 1 },
     ],
   },
   {

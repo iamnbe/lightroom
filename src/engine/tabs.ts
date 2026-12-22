@@ -17,7 +17,7 @@ export const modeOf = (t: EditTab): Mode => (isAdjustTab(t) ? 'adjust' : t)
 const KEYS: Partial<Record<EditTab, AdjustmentKey[]>> = {
   light: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'hdr'],
   color: ['temperature', 'tint', 'vibrance', 'saturation', 'mono'],
-  effects: ['clarity', 'dehaze', 'vignette', 'grain', 'glow', 'glowRange', 'glowSpread'],
+  effects: ['clarity', 'dehaze', 'vignette', 'grain', 'glow', 'glowRange', 'glowSpread', 'glowStyle', 'glowWarmth', 'glowDirection', 'glowSoftness'],
   detail: ['texture', 'sharpening', 'noiseLuma', 'noiseDetail', 'noiseColor'],
 }
 
