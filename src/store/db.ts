@@ -11,6 +11,8 @@ export interface PhotoRecord {
   updatedAt: number
   edits: EditState
   thumb: Blob
+  /** Larger render for the home page cover. Missing in photos saved before it existed. */
+  cover?: Blob
 }
 
 interface KilauDB extends DBSchema {

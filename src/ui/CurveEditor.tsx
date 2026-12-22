@@ -162,7 +162,7 @@ export function CurveEditor({ curves, histogram, onStart, onChange, onEnd, onApp
               cx={q.x * SIZE}
               cy={(1 - q.y) * SIZE}
               r={i === selected ? 8 : 6}
-              fill={i === selected ? color : '#17191c'}
+              fill={i === selected ? color : '#1f1f1f'}
               stroke={color}
               strokeWidth={2}
             />

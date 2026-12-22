@@ -10,7 +10,7 @@ import {
 } from '../engine/adjustments'
 import { clampCrop, cropForAspect, fitCropToStraighten, orientedSize, outputSize, outputToSource, type Size } from '../engine/geometry'
 import * as H from '../engine/history'
-import { decodeBlob, fitImage, makeThumbnail } from '../engine/image'
+import { COVER_EDGE, decodeBlob, fitImage, makeThumbnail } from '../engine/image'
 import { defaultCurves, defaultGrading, defaultHsl, type ColorGrading, type Curves, type HslBands } from '../engine/color'
 import { BUILT_IN_PRESETS, type Preset } from '../engine/presets'
 import { Renderer } from '../engine/renderer'
@@ -34,7 +34,8 @@ import { PresetsPanel } from './PresetsPanel'
 import { Slider } from './Slider'
 import { useZoom } from './useZoom'
 import { Toggle } from './Toggle'
-import { resetTab, tabEdited, type EditTab } from '../engine/tabs'
+import { modeEdited, modeOf, resetTab, tabEdited, isAdjustTab, type AdjustTab, type EditTab, type Mode } from '../engine/tabs'
+import { PHOTO_TRANSITION, transitionSettled } from './viewTransition'
 import { FocusOverlay } from './FocusOverlay'
 import { BOKEH_SHAPES, bokehIcon } from '../engine/lensblur'
 import { WB_PRESETS, autoTone, autoWhiteBalance, neutralizeColor, sampleAt, samplePixels } from '../engine/auto'
@@ -42,16 +43,21 @@ import { WB_PRESETS, autoTone, autoWhiteBalance, neutralizeColor, sampleAt, samp
 const PREVIEW_EDGE = 2048
 
 type Tab = EditTab
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: 'presets', label: 'Preset', icon: 'presets' },
+const TABS: { id: AdjustTab; label: string; icon: string }[] = [
   { id: 'light', label: 'Cahaya', icon: 'light' },
-  { id: 'curve', label: 'Kurva', icon: 'curve' },
   { id: 'color', label: 'Warna', icon: 'color' },
-  { id: 'effects', label: 'Efek', icon: 'effects' },
+  { id: 'curve', label: 'Kurva', icon: 'curve' },
   { id: 'blur', label: 'Blur', icon: 'blur' },
-  { id: 'masks', label: 'Masker', icon: 'mask' },
-  { id: 'heal', label: 'Hapus', icon: 'heal' },
+  { id: 'effects', label: 'Efek', icon: 'effects' },
+  { id: 'detail', label: 'Detail', icon: 'detail' },
+]
+
+const MODES: { id: Mode; label: string; icon: string }[] = [
+  { id: 'presets', label: 'Preset', icon: 'presets' },
   { id: 'crop', label: 'Potong', icon: 'crop' },
+  { id: 'adjust', label: 'Sesuaikan', icon: 'adjust' },
+  { id: 'masks', label: 'Masker', icon: 'mask' },
+  { id: 'heal', label: 'Hapus objek', icon: 'heal' },
 ]
 
 const TAB_TITLE: Record<Tab, string> = {
@@ -60,6 +66,7 @@ const TAB_TITLE: Record<Tab, string> = {
   curve: 'Kurva tone',
   color: 'Warna',
   effects: 'Efek',
+  detail: 'Detail',
   blur: 'Blur lensa',
   masks: 'Masker',
   heal: 'Hapus objek',
@@ -78,18 +85,26 @@ const ASPECTS: { label: string; value: number | null | 'orig' }[] = [
 
 const equalState = (a: EditState, b: EditState) => JSON.stringify(a) === JSON.stringify(b)
 
-export function Editor({ photoId, onClose }: { photoId: string; onClose: () => void }) {
+interface Props {
+  photoId: string
+  /** Library record, shown right away while the original is being decoded. */
+  preview?: PhotoRecord
+  onClose: () => void
+}
+
+export function Editor({ photoId, preview, onClose }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const rendererRef = useRef<Renderer | null>(null)
-  const [photo, setPhoto] = useState<PhotoRecord | null>(null)
+  const [photo, setPhoto] = useState<PhotoRecord | null>(preview ?? null)
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
-  const [hist, setHist] = useState<H.History<EditState>>(() => H.createHistory(defaultEditState()))
+  const [hist, setHist] = useState<H.History<EditState>>(() => H.createHistory(preview?.edits ?? defaultEditState()))
   const [tab, setTab] = useState<Tab>('light')
+  const [adjustTab, setAdjustTab] = useState<AdjustTab>('light')
   const [comparing, setComparing] = useState(false)
   const [stageSize, setStageSize] = useState<Size>({ w: 1, h: 1 })
-  const [srcSize, setSrcSize] = useState<Size>({ w: 1, h: 1 })
+  const [srcSize, setSrcSize] = useState<Size>({ w: preview?.width ?? 1, h: preview?.height ?? 1 })
   const [histogram, setHistogram] = useState<ReturnType<Renderer['histogram']>>(null)
   const [aspect, setAspect] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -100,8 +115,8 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
   const [maskError, setMaskError] = useState<string | null>(null)
   const [rasterTick, setRasterTick] = useState(0)
   const [geoView, setGeoView] = useState<'crop' | 'perspective' | 'lens'>('crop')
-  const [colorView, setColorView] = useState<'mixer' | 'grading'>('mixer')
-  const [effectsView, setEffectsView] = useState<'effects' | 'glow' | 'detail'>('effects')
+  const [colorView, setColorView] = useState<'basic' | 'mixer' | 'grading'>('basic')
+  const [effectsView, setEffectsView] = useState<'effects' | 'glow'>('effects')
   const [blurBusy, setBlurBusy] = useState<string | null>(null)
   const [healSize, setHealSize] = useState(0.05)
   const [healBusy, setHealBusy] = useState(false)
@@ -121,6 +136,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         const [rec, blob] = await Promise.all([getPhoto(photoId), getOriginal(photoId)])
         if (!rec || !blob) throw new Error('Foto tidak ditemukan')
         const img = await decodeBlob(blob)
+        await transitionSettled()
         if (cancelled) return
         const r = new Renderer(canvasRef.current!)
         const fitted = fitImage(img, Math.min(PREVIEW_EDGE, r.maxTextureSize))
@@ -142,18 +158,31 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     }
   }, [photoId])
 
+  // ---------- instant preview ----------
+  const previewBlob = preview?.cover ?? preview?.thumb
+  const [previewUrl, setPreviewUrl] = useState<string>()
+  useLayoutEffect(() => {
+    if (!previewBlob) return
+    const u = URL.createObjectURL(previewBlob)
+    setPreviewUrl(u)
+    return () => URL.revokeObjectURL(u)
+  }, [previewBlob])
+
   // ---------- layout ----------
   useLayoutEffect(() => {
     const el = stageRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setStageSize({ w: el.clientWidth, h: el.clientHeight }))
+    const measure = () => setStageSize({ w: el.clientWidth, h: el.clientHeight })
+    measure()
+    const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
 
   const oriented = orientedSize(srcSize, state.geometry.rotate90)
   const frame: Size = cropMode ? oriented : outputSize(srcSize, state.geometry)
-  const pad = 16
+  // edge to edge on a phone; cropping needs room for the corner handles
+  const pad = cropMode ? 20 : stageSize.w > 700 ? 24 : 0
   const fit = Math.min((stageSize.w - pad * 2) / frame.w, (stageSize.h - pad * 2) / frame.h)
   const cssW = Math.max(1, Math.floor(frame.w * fit))
   const cssH = Math.max(1, Math.floor(frame.h * fit))
@@ -310,19 +339,27 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     const r = rendererRef.current
     const c = canvasRef.current
     let thumb: Blob | undefined
+    let cover: Blob | undefined
+    resetZoom()
+    // leave crop view so the photo shrinks back with its final framing
+    setTab((t) => (t === 'crop' ? 'light' : t))
     if (r && c) {
       // render the final look (cropped, not comparing) and grab a thumbnail
       const out = outputSize(srcSize, latest.current.geometry)
-      const s = Math.min(1, 480 / Math.max(out.w, out.h))
+      const s = Math.min(1, COVER_EDGE / Math.max(out.w, out.h))
       c.width = Math.max(1, Math.round(out.w * s))
       c.height = Math.max(1, Math.round(out.h * s))
       r.showMask = -1
       r.render(latest.current)
-      thumb = await makeThumbnail(c, c.width, c.height)
+      // draw both before awaiting: the WebGL buffer is only valid in this task
+      ;[thumb, cover] = await Promise.all([
+        makeThumbnail(c, c.width, c.height),
+        makeThumbnail(c, c.width, c.height, COVER_EDGE),
+      ])
     }
-    await updatePhoto(photoId, { edits: latest.current, ...(thumb ? { thumb } : {}) })
+    await updatePhoto(photoId, { edits: latest.current, ...(thumb ? { thumb, cover } : {}) })
     onClose()
-  }, [onClose, photoId, srcSize])
+  }, [onClose, photoId, srcSize, resetZoom])
 
   // ---------- edit helpers ----------
   const begin = () => {}
@@ -494,7 +531,17 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
     histogram && ({ rgb: histogram.l, r: histogram.r, g: histogram.g, b: histogram.b } as const)
 
   const selectedMask = state.masks.find((m) => m.id === maskId) ?? null
-  const groups = SLIDER_GROUPS.filter((x) => (tab === 'effects' ? x.id === effectsView : x.id === tab))
+  const groups = SLIDER_GROUPS.filter((x) => {
+    if (tab === 'effects') return x.id === effectsView
+    if (tab === 'color' && colorView !== 'basic') return false
+    return x.id === tab
+  })
+  const mode = modeOf(tab)
+  const openTab = (t: Tab) => {
+    setTab(t)
+    if (isAdjustTab(t)) setAdjustTab(t)
+    setPicking(false)
+  }
   const exportName = useMemo(() => (photo?.name ?? 'foto').replace(/\.[^.]+$/, '') + '-kilau', [photo])
 
   return (
@@ -523,7 +570,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         >
           <Icon name="compare" />
         </button>
-        <button className="icon-btn accent" onClick={() => setExporting(true)} aria-label="Ekspor" disabled={!ready}>
+        <button className="icon-btn" onClick={() => setExporting(true)} aria-label="Ekspor" disabled={!ready}>
           <Icon name="export" />
         </button>
         </div>
@@ -531,17 +578,19 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
 
       <div className="stage" ref={stageRef} {...(cropMode ? {} : stageHandlers)} onContextMenu={(e) => e.preventDefault()}>
         {error && <div className="stage-msg">{error}</div>}
-        {!ready && !error && <div className="stage-msg">Memuat…</div>}
+        {!ready && !error && !preview && <div className="stage-msg">Memuat…</div>}
         <div
           className="canvas-wrap"
+          data-shared-photo
           style={{
             width: cssW,
             height: cssH,
-            visibility: ready ? 'visible' : 'hidden',
+            viewTransitionName: PHOTO_TRANSITION,
             transform: cropMode ? undefined : `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.z})`,
           }}
         >
-          <canvas ref={canvasRef} style={{ width: cssW, height: cssH }} />
+          <canvas ref={canvasRef} style={{ width: cssW, height: cssH, visibility: ready ? 'visible' : 'hidden' }} />
+          {previewUrl && <img className={ready ? 'stage-preview done' : 'stage-preview'} src={previewUrl} alt="" draggable={false} />}
           {tab === 'masks' && ready && !comparing && selectedMask && (
             <MaskOverlay
               lens={state.lens}
@@ -613,26 +662,12 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
         </div>
         <div className="panel-body" key={tab}>
           {tab === 'presets' && <PresetsPanel current={state} onApply={applyPreset} builtIn={BUILT_IN_PRESETS} />}
-          {tab === 'light' && (
-            <>
-              <div className="tool-row">
-                <button className="pill-btn" onClick={runAuto} disabled={!ready}>
-                  <Icon name="auto" size={18} /> Auto
-                </button>
-                <Toggle label="HDR" on={a.hdr > 0} onChange={(on) => applyAdj({ hdr: on ? 60 : 0 })} />
-              </div>
-              {a.hdr > 0 && (
-                <Slider label="Kekuatan HDR" value={a.hdr} min={1} max={100} step={1} neutral={60} onStart={begin} onChange={(v) => previewAdj('hdr', v)} onEnd={end} />
-              )}
-            </>
-          )}
           {tab === 'effects' && (
             <div className="seg">
               {(
                 [
                   ['effects', 'Efek'],
                   ['glow', 'Glow'],
-                  ['detail', 'Detail'],
                 ] as const
               ).map(([id, label]) => (
                 <button key={id} className={effectsView === id ? 'on' : ''} onClick={() => setEffectsView(id)}>
@@ -688,9 +723,28 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
           {tab === 'color' && (
             <>
               <div className="tool-row">
-                <Toggle label="Hitam-putih" on={a.mono > 0} onChange={(on) => applyAdj({ mono: on ? 1 : 0 })} />
+                <button className={a.mono > 0 ? 'outline-btn on' : 'outline-btn'} aria-pressed={a.mono > 0} onClick={() => applyAdj({ mono: a.mono > 0 ? 0 : 1 })}>
+                  Hitam-putih
+                </button>
+                <div className="outline-group">
+                  {(
+                    [
+                      ['grading', 'Grading'],
+                      ['mixer', 'Mix'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      className={colorView === id ? 'outline-btn on' : 'outline-btn'}
+                      aria-pressed={colorView === id}
+                      onClick={() => setColorView((v) => (v === id ? 'basic' : id))}
+                    >
+                      <Icon name={id} size={20} /> {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="wb-row">
+              {colorView === 'basic' && <div className="wb-row">
                 <span className="wb-label">White balance</span>
                 <label className="select">
                   <select value={wbValue} onChange={(e) => setWbPreset(e.target.value)} aria-label="Preset white balance">
@@ -713,7 +767,7 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
                 >
                   <Icon name="pipette" size={20} />
                 </button>
-              </div>
+              </div>}
             </>
           )}
           {groups.map((grp, gi) => (
@@ -738,6 +792,16 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
               ))}
             </div>
           ))}
+          {tab === 'light' && (
+            <>
+              <div className="switch-card">
+                <Toggle label="Mode HDR" on={a.hdr > 0} onChange={(on) => applyAdj({ hdr: on ? 60 : 0 })} />
+              </div>
+              {a.hdr > 0 && (
+                <Slider label="Kekuatan HDR" value={a.hdr} min={1} max={100} step={1} neutral={60} onStart={begin} onChange={(v) => previewAdj('hdr', v)} onEnd={end} />
+              )}
+            </>
+          )}
           {tab === 'masks' && (
             <MaskPanel
               masks={state.masks}
@@ -772,22 +836,9 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
               <p className="hint">Untuk objek besar, sapu sedikit demi sedikit. Pakai Urungkan untuk membatalkan sapuan terakhir.</p>
             </div>
           )}
-          {tab === 'color' && (
-            <>
-              <div className="seg" style={{ marginTop: 12 }}>
-                <button className={colorView === 'mixer' ? 'on' : ''} onClick={() => setColorView('mixer')}>
-                  Pencampur warna
-                </button>
-                <button className={colorView === 'grading' ? 'on' : ''} onClick={() => setColorView('grading')}>
-                  Color grading
-                </button>
-              </div>
-              {colorView === 'mixer' ? (
-                <ColorMixer hsl={state.hsl} onStart={begin} onChange={previewHsl} onEnd={end} />
-              ) : (
-                <ColorGradingPanel grading={state.grading} onStart={begin} onChange={previewGrading} onEnd={end} />
-              )}
-            </>
+          {tab === 'color' && colorView === 'mixer' && <ColorMixer hsl={state.hsl} onStart={begin} onChange={previewHsl} onEnd={end} />}
+          {tab === 'color' && colorView === 'grading' && (
+            <ColorGradingPanel grading={state.grading} onStart={begin} onChange={previewGrading} onEnd={end} />
           )}
           {tab === 'curve' && (
             <CurveEditor
@@ -889,23 +940,42 @@ export function Editor({ photoId, onClose }: { photoId: string; onClose: () => v
             </div>
           )}
         </div>
-        <nav className="tabs">
-          {TABS.map((t) => (
+        {mode === 'adjust' && (
+          <nav className="tabs" aria-label="Penyesuaian">
+            <button className="tab" onClick={runAuto} disabled={!ready}>
+              <Icon name="auto" size={22} />
+              <span>Auto</span>
+            </button>
+            <i className="tab-divider" />
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                className={tab === t.id ? 'tab on' : 'tab'}
+                aria-current={tab === t.id ? 'page' : undefined}
+                onClick={(e) => {
+                  openTab(t.id)
+                  e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+                }}
+              >
+                <Icon name={t.icon} size={22} />
+                <span>{t.label}</span>
+                <i className={tabEdited(t.id, state) ? 'tab-dot on' : 'tab-dot'} />
+              </button>
+            ))}
+          </nav>
+        )}
+        <nav className="modes" aria-label="Alat">
+          {MODES.map((m) => (
             <button
-              key={t.id}
-              className={tab === t.id ? 'tab on' : 'tab'}
-              aria-current={tab === t.id ? 'page' : undefined}
-              onClick={(e) => {
-                setTab(t.id)
-                setPicking(false)
-                e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
-              }}
+              key={m.id}
+              className={mode === m.id ? 'mode on' : 'mode'}
+              aria-current={mode === m.id ? 'page' : undefined}
+              aria-label={m.label}
+              title={m.label}
+              onClick={() => openTab(m.id === 'adjust' ? adjustTab : m.id)}
             >
-              <span className="tab-icon">
-                <Icon name={t.icon} size={20} />
-              </span>
-              <span>{t.label}</span>
-              <i className={tabEdited(t.id, state) ? 'tab-dot on' : 'tab-dot'} />
+              <Icon name={m.icon} size={25} />
+              <i className={modeEdited(m.id, state) ? 'tab-dot on' : 'tab-dot'} />
             </button>
           ))}
         </nav>
