@@ -129,6 +129,8 @@ export function Editor({ photoId, preview, onClose }: Props) {
   /** A value is being changed right now: get everything out of the way of the photo. */
   const [adjusting, setAdjusting] = useState(false)
   const [bare, setBare] = useState(false)
+  /** The blur circle stays on the photo with the options closed, until another tool is picked. */
+  const [focusShown, setFocusShown] = useState(false)
   const topRef = useRef<HTMLElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
   const optionsRef = useRef<HTMLDivElement>(null)
@@ -252,7 +254,8 @@ export function Editor({ photoId, preview, onClose }: Props) {
     content: { w: cssW, h: cssH },
     stage: stageSize,
     offsetY,
-    canPan: (t) => t === canvasRef.current || t === stageRef.current || !!(t as Element | null)?.closest?.('.focus-overlay'),
+    canPan: (t) =>
+      t === canvasRef.current || t === stageRef.current || (!!(t as Element | null)?.closest?.('.focus-overlay') && !(t as Element).closest('[data-grab]')),
   })
   const resetZoom = zoom.reset
   useEffect(() => {
@@ -634,6 +637,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
   const openTab = (t: Tab) => {
     // tapping the open tool again puts its options away
     setOptionsOpen(t !== tab || picking || !optionsOpen)
+    setFocusShown(t === 'blur')
     setTab(t)
     if (isAdjustTab(t)) setAdjustTab(t)
     setPicking(false)
@@ -643,6 +647,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
     setTab(adjustTab)
     setPicking(false)
     setOptionsOpen(false)
+    setFocusShown(false)
   }
   const exportName = useMemo(() => (photo?.name ?? 'foto').replace(/\.[^.]+$/, '') + '-kilau', [photo])
 
@@ -718,8 +723,8 @@ export function Editor({ photoId, preview, onClose }: Props) {
               onEnd={end}
             />
           )}
-          {tab === 'blur' && showOptions && lb.focus === 'point' && ready && !comparing && !picking && (
-            <FocusOverlay lensBlur={lb} geometry={g} src={srcSize} lens={state.lens} css={{ w: cssW, h: cssH }} onPick={pickFocus} />
+          {tab === 'blur' && (docked || focusShown) && lb.focus === 'point' && ready && !comparing && !picking && (
+            <FocusOverlay lensBlur={lb} geometry={g} src={srcSize} lens={state.lens} css={{ w: cssW, h: cssH }} onPick={pickFocus} onStart={begin} onChange={previewBlur} onEnd={end} />
           )}
           {picking && ready && (
             <div className="pick-overlay" onPointerUp={pickWhite}>
@@ -826,7 +831,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
               {blurBusy && <p className="hint">{blurBusy}</p>}
               {lb.focus === 'point' ? (
                 <>
-                  <p className="hint" style={{ margin: '0 0 6px' }}>Ketuk foto untuk memilih titik yang tetap tajam.</p>
+                  <p className="hint" style={{ margin: '0 0 6px' }}>Geser lingkaran untuk memindahkan fokus, tarik tepinya untuk mengubah ukuran. Tutup opsi ini supaya lingkarannya terlihat penuh.</p>
                   <Slider
                     label="Area fokus"
                     value={Math.round(lb.size * 100)}
@@ -1094,7 +1099,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
             {TABS.map((t) => (
               <button
                 key={t.id}
-                className={tab === t.id && (docked || optionsOpen) ? 'tab on' : 'tab'}
+                className={tab === t.id && (docked || optionsOpen || (t.id === 'blur' && focusShown)) ? 'tab on' : 'tab'}
                 aria-expanded={docked ? undefined : tab === t.id && optionsOpen}
                 onClick={(e) => {
                   openTab(t.id)

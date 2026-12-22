@@ -261,6 +261,8 @@ h1, h2 { margin: 0; }
 /* ---------- lens blur ---------- */
 .focus-overlay { cursor: crosshair; }
 .focus-overlay svg { pointer-events: none; }
+.grab-area { fill: transparent; pointer-events: fill; cursor: grab; }
+.grab-edge { fill: none; stroke: transparent; stroke-width: 40; pointer-events: stroke; cursor: ew-resize; }
 .shape-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 4px; }
 .shape {
   display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 8px; border-radius: 12px;
