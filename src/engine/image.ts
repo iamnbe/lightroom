@@ -49,6 +49,9 @@ export function canvasToBlob(c: HTMLCanvasElement, type = 'image/jpeg', quality 
   )
 }
 
+/** Long edge of the home page cover. */
+export const COVER_EDGE = 1440
+
 export async function makeThumbnail(src: CanvasImageSource, w: number, h: number, edge = 360): Promise<Blob> {
   const s = Math.min(1, edge / Math.max(w, h))
   const c = document.createElement('canvas')

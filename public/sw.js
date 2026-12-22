@@ -1,5 +1,5 @@
 // Offline support: app shell is network-first, static assets cache-first.
-const CACHE = 'kilau-v1'
+const CACHE = 'kilau-v2'
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png']
 
 self.addEventListener('install', (e) => {
