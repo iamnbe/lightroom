@@ -14,6 +14,8 @@ interface Opts {
   content: { w: number; h: number }
   /** Size of the viewport. */
   stage: { w: number; h: number }
+  /** How far below the stage centre the picture rests at zoom 1. */
+  offsetY: number
   /** Whether a single finger/mouse on the picture itself may pan it. */
   canPan: (target: EventTarget | null) => boolean
 }
@@ -25,10 +27,10 @@ function relTo(el: HTMLElement, clientX: number, clientY: number) {
 }
 
 /**
- * Pinch/wheel zoom and drag panning for the preview. The transform origin is the
- * centre of the stage, which is also where the picture sits at zoom 1.
+ * Pinch/wheel zoom and drag panning for the preview. Draw the picture with its
+ * centre at (x, y + offsetY * z) from the stage centre, scaled by z.
  */
-export function useZoom(stageRef: React.RefObject<HTMLDivElement | null>, { content, stage, canPan }: Opts) {
+export function useZoom(stageRef: React.RefObject<HTMLDivElement | null>, { content, stage, offsetY, canPan }: Opts) {
   const [view, setView] = useState<ZoomView>(ZOOM_FIT)
   /** The zoom level the canvas is rendered at; updated when a gesture settles. */
   const [settled, setSettled] = useState(1)
@@ -37,20 +39,22 @@ export function useZoom(stageRef: React.RefObject<HTMLDivElement | null>, { cont
   const gesture = useRef<{ kind: 'pan' | 'pinch'; start: ZoomView; dist: number; mid: { x: number; y: number }; moved: boolean } | null>(null)
   const lastTap = useRef<{ t: number; x: number; y: number }>({ t: 0, x: 0, y: 0 })
   const settleTimer = useRef(0)
-  const limits = useRef({ content, stage })
+  const limits = useRef({ content, stage, offsetY })
   const canPanRef = useRef(canPan)
   useLayoutEffect(() => {
-    limits.current = { content, stage }
+    limits.current = { content, stage, offsetY }
     canPanRef.current = canPan
   })
 
   const clamp = useCallback((v: ZoomView): ZoomView => {
-    const { content: c, stage: s } = limits.current
+    const { content: c, stage: s, offsetY: off } = limits.current
     const z = Math.min(MAX_ZOOM, Math.max(1, v.z))
     const mx = Math.max(0, (c.w * z - s.w) / 2 + 24)
     const my = Math.max(0, (c.h * z - s.h) / 2 + 24)
     if (z === 1) return ZOOM_FIT
-    return { z, x: Math.min(mx, Math.max(-mx, v.x)), y: Math.min(my, Math.max(-my, v.y)) }
+    // the picture's centre is drawn at y + off * z; keep that within reach of the stage
+    const cy = Math.min(Math.max(my, off), Math.max(Math.min(-my, off), v.y + off * z))
+    return { z, x: Math.min(mx, Math.max(-mx, v.x)), y: cy - off * z }
   }, [])
 
   const commit = useCallback(

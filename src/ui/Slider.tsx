@@ -119,8 +119,10 @@ export function Slider({ label, value, min, max, step, neutral = 0, track, forma
           onEnd?.()
         }}
       >
-        <div className="slider-track" ref={trackRef} style={track ? { background: track } : undefined}>
-          {!track && <div className="slider-fill" style={{ left: `${lo}%`, width: `${hi - lo}%` }} />}
+        <div className="slider-track" ref={trackRef}>
+          <div className="slider-line" style={{ '--at': `${cur}%`, background: track } as React.CSSProperties}>
+            {!track && <div className="slider-fill" style={{ left: `${lo}%`, width: `${hi - lo}%` }} />}
+          </div>
           <div className="slider-thumb" style={{ left: `${cur}%` }}>
             {grabbing && <span className="slider-bubble">{text}</span>}
           </div>
