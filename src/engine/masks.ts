@@ -85,8 +85,10 @@ export interface Mask {
   linear?: LinearMask
   radial?: RadialMask
   strokes?: BrushStroke[]
-  /** Key of the stored subject raster (IndexedDB). */
+  /** Key of the stored subject raster (IndexedDB). A changed selection gets a new key, so undo works. */
   subjectKey?: string
+  /** Selected by tapping an object rather than found automatically. */
+  picked?: boolean
 }
 
 export const MASK_LABEL: Record<MaskKind, string> = {
@@ -95,6 +97,8 @@ export const MASK_LABEL: Record<MaskKind, string> = {
   brush: 'Kuas',
   subject: 'Subjek',
 }
+
+export const maskLabel = (m: Mask) => (m.picked ? 'Objek' : MASK_LABEL[m.kind])
 
 export function newMask(kind: MaskKind, id: string, extra: Partial<Mask> = {}): Mask {
   const m: Mask = { id, kind, invert: false, adjustments: { ...DEFAULT_LOCAL }, ...extra }

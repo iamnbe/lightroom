@@ -21,12 +21,12 @@ import { ColorGradingPanel } from './ColorGradingPanel'
 import { CropOverlay } from './CropOverlay'
 import { CurveEditor } from './CurveEditor'
 import { MaskOverlay, type BrushSettings } from './MaskOverlay'
-import { MaskPanel } from './MaskPanel'
+import { MaskPanel, type PickMode } from './MaskPanel'
 import { HealOverlay } from './HealOverlay'
 import { healStroke } from '../engine/heal'
 import { DEFAULT_LENS, LENS_SLIDERS, PERSPECTIVE_SLIDERS, type LensKey } from '../engine/lens'
 import { newMask, type Mask, type MaskKind } from '../engine/masks'
-import { detectSubject } from '../engine/subject'
+import { detectObject, detectSubject, refineMask } from '../engine/subject'
 import { getMaskRaster, newId, saveMaskRaster } from '../store/db'
 import { ExportSheet } from './ExportSheet'
 import { Histogram } from './Histogram'
@@ -145,6 +145,8 @@ export function Editor({ photoId, preview, onClose }: Props) {
   const [showOverlay, setShowOverlay] = useState(true)
   const [maskBusy, setMaskBusy] = useState<string | null>(null)
   const [maskError, setMaskError] = useState<string | null>(null)
+  /** Waiting for a tap on the photo that tells the AI which object to select. */
+  const [aiPick, setAiPick] = useState<PickMode | null>(null)
   const [rasterTick, setRasterTick] = useState(0)
   const [geoView, setGeoView] = useState<'crop' | 'perspective' | 'lens'>('crop')
   const [colorView, setColorView] = useState<'basic' | 'mixer' | 'grading'>('basic')
@@ -159,7 +161,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
   const [lastAutoWb, setLastAutoWb] = useState<string | null>(null)
   const state = hist.present
   const cropMode = tab === 'crop'
-  const showOptions = docked || (optionsOpen && !picking)
+  const showOptions = docked || (optionsOpen && !picking && !aiPick)
 
   // ---------- load ----------
   useEffect(() => {
@@ -495,6 +497,11 @@ export function Editor({ photoId, preview, onClose }: Props) {
     setHist((h) => H.preview(h, { ...h.present, lensBlur: { ...h.present.lensBlur, ...patch } }))
   const applyBlur = (patch: Partial<typeof lb>) =>
     setHist((h) => H.apply(h, { ...h.present, lensBlur: { ...h.present.lensBlur, ...patch } }))
+  const storeRaster = async (key: string, raster: HTMLCanvasElement) => {
+    const blob = await new Promise<Blob>((res, rej) => raster.toBlob((b) => (b ? res(b) : rej(new Error('Gagal menyimpan masker'))), 'image/png'))
+    await saveMaskRaster(key, blob)
+    rendererRef.current?.setSubjectRaster(key, raster)
+  }
   const focusSubject = async () => {
     if (lb.subjectKey && rendererRef.current?.hasSubjectRaster(lb.subjectKey)) {
       applyBlur({ focus: 'subject', amount: lb.amount || 50 })
@@ -504,12 +511,9 @@ export function Editor({ photoId, preview, onClose }: Props) {
     const srcImg = previewSource.current
     if (!r || !srcImg) return
     try {
-      setBlurBusy('Mendeteksi subjek…')
-      const raster = await detectSubject(srcImg, srcSize.w, srcSize.h)
+      const { raster } = await detectSubject(srcImg, srcSize.w, srcSize.h, setBlurBusy)
       const key = `${photoId}:lensblur:${newId()}`
-      const blob = await new Promise<Blob>((res, rej) => raster.toBlob((b) => (b ? res(b) : rej(new Error('Gagal menyimpan'))), 'image/png'))
-      await saveMaskRaster(key, blob)
-      r.setSubjectRaster(key, raster)
+      await storeRaster(key, raster)
       applyBlur({ focus: 'subject', subjectKey: key, amount: lb.amount || 50 })
       setBlurBusy(null)
     } catch (e) {
@@ -552,20 +556,55 @@ export function Editor({ photoId, preview, onClose }: Props) {
       setMaskId(id)
       return
     }
-    const r = rendererRef.current
     const srcImg = previewSource.current
-    if (!r || !srcImg) return
+    if (!srcImg) return
     try {
-      setMaskBusy('Mendeteksi subjek… (pertama kali perlu mengunduh model AI ±3 MB)')
-      const raster = await detectSubject(srcImg, srcSize.w, srcSize.h)
+      const { raster, rough } = await detectSubject(srcImg, srcSize.w, srcSize.h, setMaskBusy)
       const key = `${photoId}:${id}`
-      const blob = await new Promise<Blob>((res, rej) => raster.toBlob((b) => (b ? res(b) : rej(new Error('Gagal menyimpan masker'))), 'image/png'))
-      await saveMaskRaster(key, blob)
-      r.setSubjectRaster(key, raster)
+      await storeRaster(key, raster)
+      if (rough) setMaskError('Model AI yang detail belum bisa dimuat, jadi tepi masker masih kasar. Coba lagi saat internet lancar.')
       setHist((h) => H.apply(h, { ...h.present, masks: [...h.present.masks, newMask('subject', id, { subjectKey: key })] }))
       setMaskId(id)
+      setShowOverlay(true)
+      // on phones the options cover the photo: show the result first, ready to be corrected
+      if (!docked && !rough) setAiPick('add')
     } catch (e) {
       setMaskError((e as Error).message || 'Gagal mendeteksi subjek')
+    } finally {
+      setMaskBusy(null)
+    }
+  }
+
+  /** A tap while the AI waits for an object: select it, or add/remove it from the selected mask. */
+  const pickObject = async (e: React.MouseEvent<HTMLDivElement>) => {
+    const srcImg = previewSource.current
+    if (!srcImg || !aiPick || maskBusy) return
+    const box = e.currentTarget.getBoundingClientRect()
+    const [x, y] = outputToSource((e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height, state.geometry, srcSize, state.lens)
+    if (x < 0 || y < 0 || x > 1 || y > 1) return
+    const point = { x, y }
+    setMaskError(null)
+    try {
+      if (aiPick === 'new') {
+        const id = newId()
+        const key = `${photoId}:${id}`
+        await storeRaster(key, await detectObject(srcImg, srcSize.w, srcSize.h, point, setMaskBusy))
+        setHist((h) => H.apply(h, { ...h.present, masks: [...h.present.masks, newMask('subject', id, { subjectKey: key, picked: true })] }))
+        setMaskId(id)
+        // stay on the photo so the result can be seen and corrected right away
+        setAiPick((m) => (m === 'new' ? 'add' : m))
+      } else {
+        const stored = selectedMask?.subjectKey && (await getMaskRaster(selectedMask.subjectKey))
+        if (!selectedMask || !stored) throw new Error('Masker tidak ditemukan')
+        const raster = await refineMask(srcImg, srcSize.w, srcSize.h, await decodeBlob(stored), point, aiPick, setMaskBusy)
+        const key = `${photoId}:${newId()}`
+        await storeRaster(key, raster)
+        // change only the selection: sliders may have moved in the meantime
+        setHist((h) => H.apply(h, { ...h.present, masks: h.present.masks.map((m) => (m.id === selectedMask.id ? { ...m, subjectKey: key } : m)) }))
+      }
+      setShowOverlay(true)
+    } catch (err) {
+      setMaskError((err as Error).message || 'Deteksi AI gagal')
     } finally {
       setMaskBusy(null)
     }
@@ -636,16 +675,18 @@ export function Editor({ photoId, preview, onClose }: Props) {
   const mode = modeOf(tab)
   const openTab = (t: Tab) => {
     // tapping the open tool again puts its options away
-    setOptionsOpen(t !== tab || picking || !optionsOpen)
+    setOptionsOpen(t !== tab || picking || !!aiPick || !optionsOpen)
     setFocusShown(t === 'blur')
     setTab(t)
     if (isAdjustTab(t)) setAdjustTab(t)
     setPicking(false)
+    setAiPick(null)
   }
   const openMode = (m: Mode) => {
     if (m !== 'adjust') return openTab(m)
     setTab(adjustTab)
     setPicking(false)
+    setAiPick(null)
     setOptionsOpen(false)
     setFocusShown(false)
   }
@@ -731,6 +772,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
               <div className="pick-hint">Ketuk area yang seharusnya putih atau abu-abu</div>
             </div>
           )}
+          {tab === 'masks' && aiPick && ready && !comparing && <div className={maskBusy ? 'pick-overlay busy' : 'pick-overlay'} onClick={(e) => void pickObject(e)} />}
           {tab === 'heal' && ready && !comparing && (
             <HealOverlay
               lens={state.lens}
@@ -762,6 +804,22 @@ export function Editor({ photoId, preview, onClose }: Props) {
           )}
         </div>
         {comparing && <div className="badge">Sebelum</div>}
+        {tab === 'masks' && !comparing && (aiPick || (maskBusy && !showOptions)) && (
+          <div className="ai-status" role="status">
+            {maskBusy ?? maskError ?? { new: 'Ketuk objek yang ingin dipilih', add: 'Ketuk bagian yang belum terpilih', subtract: 'Ketuk bagian yang ingin dikeluarkan' }[aiPick ?? 'new']}
+          </div>
+        )}
+        {tab === 'masks' && !comparing && aiPick && (
+          <div className="ai-bar" onPointerDown={(e) => e.stopPropagation()}>
+            {aiPick !== 'new' && (
+              <>
+                <button className={aiPick === 'add' ? 'on' : ''} disabled={!!maskBusy} onClick={() => setAiPick('add')}>Tambah</button>
+                <button className={aiPick === 'subtract' ? 'on' : ''} disabled={!!maskBusy} onClick={() => setAiPick('subtract')}>Kurangi</button>
+              </>
+            )}
+            <button onClick={() => setAiPick(null)}>{aiPick === 'new' ? 'Batal' : 'Selesai'}</button>
+          </div>
+        )}
         {!cropMode && zoom.view.z > 1.01 && (
           <button className="zoom-pill" onClick={resetZoom} onPointerDown={(e) => e.stopPropagation()} aria-label="Kembali ke ukuran pas">
             {Math.round(zoom.view.z * 100)}% <span>· Pas</span>
@@ -959,6 +1017,10 @@ export function Editor({ photoId, preview, onClose }: Props) {
               error={maskError}
               onSelect={setMaskId}
               onAdd={(k) => void addMask(k)}
+              onPick={(m) => {
+                setMaskError(null)
+                setAiPick(m)
+              }}
               onRemove={removeMask}
               onToggleOverlay={() => setShowOverlay((v) => !v)}
               onBrush={setBrush}

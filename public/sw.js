@@ -1,5 +1,7 @@
 // Offline support: app shell is network-first, static assets cache-first.
-const CACHE = 'kilau-v2'
+const CACHE = 'kilau-v3'
+// AI models downloaded by the editor; kept across app updates.
+const MODELS = 'kilau-models-v1'
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png']
 
 self.addEventListener('install', (e) => {
@@ -10,7 +12,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== MODELS).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   )
 })
