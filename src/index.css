@@ -258,6 +258,17 @@ h1, h2 { margin: 0; }
   background: rgba(28,28,28,.8); padding: 6px 12px; border-radius: 999px; font-size: 12px;
 }
 
+/* ---------- mask layers ---------- */
+.layers { list-style: none; margin: 2px 0 10px; padding: 0; display: grid; gap: 6px; }
+.layer { display: flex; align-items: center; border-radius: 12px; background: var(--panel-2); border: 1px solid transparent; padding-right: 4px; }
+.layer.on { border-color: var(--accent); }
+.layer.off .layer-name { opacity: .45; }
+.layer-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 11px 12px; font-size: 14px; text-align: left; }
+.layer-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-btn, .layer-op { flex: none; width: 40px; height: 42px; display: grid; place-items: center; color: var(--muted); }
+.layer-op { color: var(--accent-text); }
+.layer-op.minus { color: var(--danger); }
+
 /* ---------- AI selection ---------- */
 .pick-overlay.busy { pointer-events: none; }
 .ai-bar {

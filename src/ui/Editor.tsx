@@ -25,8 +25,8 @@ import { MaskPanel, type PickMode } from './MaskPanel'
 import { HealOverlay } from './HealOverlay'
 import { healStroke } from '../engine/heal'
 import { DEFAULT_LENS, LENS_SLIDERS, PERSPECTIVE_SLIDERS, type LensKey } from '../engine/lens'
-import { newMask, type Mask, type MaskKind } from '../engine/masks'
-import { detectObject, detectSubject, refineMask } from '../engine/subject'
+import { newLayer, newMask, type LayerOp, type Mask, type MaskKind, type MaskLayer } from '../engine/masks'
+import { detectCut, detectObject, detectSubject, isSelected } from '../engine/subject'
 import { getMaskRaster, newId, saveMaskRaster } from '../store/db'
 import { ExportSheet } from './ExportSheet'
 import { Histogram } from './Histogram'
@@ -141,6 +141,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
   const [aspect, setAspect] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
   const [maskId, setMaskId] = useState<string | null>(null)
+  const [layerId, setLayerId] = useState<string | null>(null)
   const [brush, setBrush] = useState<BrushSettings>({ size: 0.06, feather: 0.6, erase: false })
   const [showOverlay, setShowOverlay] = useState(true)
   const [maskBusy, setMaskBusy] = useState<string | null>(null)
@@ -344,7 +345,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
   useEffect(() => {
     const r = rendererRef.current
     if (!ready || !r) return
-    const keys = [...state.masks.map((m) => m.subjectKey), state.lensBlur.subjectKey]
+    const keys = [...state.masks.flatMap((m) => m.layers.map((l) => l.subjectKey)), state.lensBlur.subjectKey]
     const missing = keys.filter((k): k is string => !!k && !r.hasSubjectRaster(k))
     if (!missing.length) return
     let cancelled = false
@@ -548,12 +549,36 @@ export function Editor({ photoId, preview, onClose }: Props) {
     setHist((h) => H.apply(h, { ...h.present, masks: h.present.masks.filter((x) => x.id !== id) }))
     setMaskId(null)
   }
-  const addMask = async (kind: MaskKind) => {
+  const selectedMask = state.masks.find((m) => m.id === maskId) ?? null
+  // undo can take the selected layer away; fall back to the newest one
+  const selectedLayer = selectedMask && (selectedMask.layers.find((l) => l.id === layerId) ?? selectedMask.layers.at(-1) ?? null)
+  const withLayer = (m: Mask, l: MaskLayer): Mask => ({ ...m, layers: m.layers.map((x) => (x.id === l.id ? l : x)) })
+  const removeLayer = (m: Mask, id: string) => {
+    const layers = m.layers.filter((l) => l.id !== id)
+    if (layers.length) applyMask({ ...m, layers })
+    else removeMask(m.id)
+  }
+  /** Put a new layer in a mask of its own, or on top of the selected mask. */
+  const placeLayer = (target: PickMode, layer: MaskLayer) => {
+    if (target === 'new' || !selectedMask) {
+      const id = newId()
+      setHist((h) => H.apply(h, { ...h.present, masks: [...h.present.masks, newMask(id, layer)] }))
+      setMaskId(id)
+    } else {
+      // read the mask from the history: sliders may have moved while the AI was working
+      setHist((h) =>
+        H.apply(h, { ...h.present, masks: h.present.masks.map((m) => (m.id === selectedMask.id ? { ...m, layers: [...m.layers, layer] } : m)) }),
+      )
+    }
+    setLayerId(layer.id)
+  }
+  const opOf = (target: PickMode): LayerOp => (target === 'subtract' ? 'subtract' : 'add')
+
+  const addMaskLayer = async (kind: MaskKind, target: PickMode) => {
     setMaskError(null)
     const id = newId()
     if (kind !== 'subject') {
-      setHist((h) => H.apply(h, { ...h.present, masks: [...h.present.masks, newMask(kind, id)] }))
-      setMaskId(id)
+      placeLayer(target, newLayer(kind, id, opOf(target)))
       return
     }
     const srcImg = previewSource.current
@@ -563,8 +588,7 @@ export function Editor({ photoId, preview, onClose }: Props) {
       const key = `${photoId}:${id}`
       await storeRaster(key, raster)
       if (rough) setMaskError('Model AI yang detail belum bisa dimuat, jadi tepi masker masih kasar. Coba lagi saat internet lancar.')
-      setHist((h) => H.apply(h, { ...h.present, masks: [...h.present.masks, newMask('subject', id, { subjectKey: key })] }))
-      setMaskId(id)
+      placeLayer(target, newLayer('subject', id, opOf(target), { subjectKey: key }))
       setShowOverlay(true)
       // on phones the options cover the photo: show the result first, ready to be corrected
       if (!docked && !rough) setAiPick('add')
@@ -575,7 +599,18 @@ export function Editor({ photoId, preview, onClose }: Props) {
     }
   }
 
-  /** A tap while the AI waits for an object: select it, or add/remove it from the selected mask. */
+  /** The newest AI selection in the mask that covers a point. */
+  const selectionAt = async (m: Mask, point: { x: number; y: number }) => {
+    for (const l of [...m.layers].reverse()) {
+      if (l.op !== 'add' || l.hidden || !l.subjectKey) continue
+      const blob = await getMaskRaster(l.subjectKey)
+      const img = blob && (await decodeBlob(blob))
+      if (img && isSelected(img, point)) return img
+    }
+    return null
+  }
+
+  /** A tap while the AI waits for an object: it becomes a new layer. */
   const pickObject = async (e: React.MouseEvent<HTMLDivElement>) => {
     const srcImg = previewSource.current
     if (!srcImg || !aiPick || maskBusy) return
@@ -583,26 +618,23 @@ export function Editor({ photoId, preview, onClose }: Props) {
     const [x, y] = outputToSource((e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height, state.geometry, srcSize, state.lens)
     if (x < 0 || y < 0 || x > 1 || y > 1) return
     const point = { x, y }
+    const target = selectedMask ? aiPick : 'new'
     setMaskError(null)
+    setMaskBusy('AI sedang mengenali objek…')
     try {
-      if (aiPick === 'new') {
-        const id = newId()
-        const key = `${photoId}:${id}`
-        await storeRaster(key, await detectObject(srcImg, srcSize.w, srcSize.h, point, setMaskBusy))
-        setHist((h) => H.apply(h, { ...h.present, masks: [...h.present.masks, newMask('subject', id, { subjectKey: key, picked: true })] }))
-        setMaskId(id)
-        // stay on the photo so the result can be seen and corrected right away
-        setAiPick((m) => (m === 'new' ? 'add' : m))
-      } else {
-        const stored = selectedMask?.subjectKey && (await getMaskRaster(selectedMask.subjectKey))
-        if (!selectedMask || !stored) throw new Error('Masker tidak ditemukan')
-        const raster = await refineMask(srcImg, srcSize.w, srcSize.h, await decodeBlob(stored), point, aiPick, setMaskBusy)
-        const key = `${photoId}:${newId()}`
-        await storeRaster(key, raster)
-        // change only the selection: sliders may have moved in the meantime
-        setHist((h) => H.apply(h, { ...h.present, masks: h.present.masks.map((m) => (m.id === selectedMask.id ? { ...m, subjectKey: key } : m)) }))
-      }
+      const covered = target === 'new' ? null : await selectionAt(selectedMask!, point)
+      if (target === 'add' && covered && selectedMask!.layers.every((l) => l.op === 'add')) throw new Error('Bagian itu sudah terpilih.')
+      const raster =
+        target === 'subtract' && covered
+          ? await detectCut(srcImg, srcSize.w, srcSize.h, covered, point, setMaskBusy)
+          : await detectObject(srcImg, srcSize.w, srcSize.h, point, setMaskBusy)
+      const id = newId()
+      const key = `${photoId}:${id}`
+      await storeRaster(key, raster)
+      placeLayer(target, newLayer('subject', id, opOf(target), { subjectKey: key, picked: true }))
       setShowOverlay(true)
+      // stay on the photo so the result can be seen and corrected right away
+      setAiPick((m) => (m === 'new' ? 'add' : m))
     } catch (err) {
       setMaskError((err as Error).message || 'Deteksi AI gagal')
     } finally {
@@ -661,7 +693,6 @@ export function Editor({ photoId, preview, onClose }: Props) {
   const curveHist =
     histogram && ({ rgb: histogram.l, r: histogram.r, g: histogram.g, b: histogram.b } as const)
 
-  const selectedMask = state.masks.find((m) => m.id === maskId) ?? null
   const sliderShown = ({ key }: SliderSpec) => {
     if (key === 'vibrance' || key === 'saturation') return !a.mono
     if (key === 'glowDirection' || key === 'glowSoftness') return hasTrail(glowStyle(a).id)
@@ -750,17 +781,17 @@ export function Editor({ photoId, preview, onClose }: Props) {
         >
           <canvas ref={canvasRef} style={{ width: cssW, height: cssH, visibility: ready ? 'visible' : 'hidden' }} />
           {previewUrl && <img className={ready ? 'stage-preview done' : 'stage-preview'} src={previewUrl} alt="" draggable={false} />}
-          {tab === 'masks' && ready && !comparing && selectedMask && (
+          {tab === 'masks' && ready && !comparing && selectedMask && selectedLayer && !selectedLayer.hidden && (
             <MaskOverlay
               lens={state.lens}
-              mask={selectedMask}
+              mask={selectedLayer}
               geometry={g}
               src={srcSize}
               css={{ w: cssW, h: cssH }}
               out={outputSize(srcSize, g)}
               brush={brush}
               onStart={begin}
-              onChange={previewMask}
+              onChange={(l) => previewMask(withLayer(selectedMask, l))}
               onEnd={end}
             />
           )}
@@ -1011,12 +1042,18 @@ export function Editor({ photoId, preview, onClose }: Props) {
             <MaskPanel
               masks={state.masks}
               selectedId={selectedMask?.id ?? null}
+              layerId={selectedLayer?.id ?? null}
               brush={brush}
               showOverlay={showOverlay}
               busy={maskBusy}
               error={maskError}
-              onSelect={setMaskId}
-              onAdd={(k) => void addMask(k)}
+              onSelect={(id) => {
+                setMaskId(id)
+                setLayerId(null)
+              }}
+              onSelectLayer={setLayerId}
+              onRemoveLayer={removeLayer}
+              onAdd={(k, target) => void addMaskLayer(k, target)}
               onPick={(m) => {
                 setMaskError(null)
                 setAiPick(m)

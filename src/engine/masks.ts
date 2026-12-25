@@ -1,6 +1,6 @@
 /** Local adjustments: masks limit a set of adjustments to part of the photo. */
 
-export const MAX_MASKS = 4
+export const MAX_MASKS = 8
 
 export type MaskKind = 'linear' | 'radial' | 'brush' | 'subject'
 
@@ -77,39 +77,68 @@ export interface BrushStroke {
   erase: boolean
 }
 
-export interface Mask {
+export type LayerOp = 'add' | 'subtract'
+
+/** One selection inside a mask. Layers are applied in order, each adding to or taking away from the ones before. */
+export interface MaskLayer {
   id: string
   kind: MaskKind
-  invert: boolean
-  adjustments: LocalAdjustments
+  op: LayerOp
+  hidden?: boolean
   linear?: LinearMask
   radial?: RadialMask
   strokes?: BrushStroke[]
-  /** Key of the stored subject raster (IndexedDB). A changed selection gets a new key, so undo works. */
+  /** Key of the stored AI selection (IndexedDB). A changed selection gets a new key, so undo works. */
   subjectKey?: string
   /** Selected by tapping an object rather than found automatically. */
   picked?: boolean
 }
 
-export const MASK_LABEL: Record<MaskKind, string> = {
+export interface Mask {
+  id: string
+  invert: boolean
+  adjustments: LocalAdjustments
+  layers: MaskLayer[]
+}
+
+const KIND_LABEL: Record<MaskKind, string> = {
   linear: 'Gradien Linear',
   radial: 'Gradien Radial',
   brush: 'Kuas',
   subject: 'Subjek',
 }
 
-export const maskLabel = (m: Mask) => (m.picked ? 'Objek' : MASK_LABEL[m.kind])
+const kindLabel = (l: MaskLayer) => (l.picked ? 'Objek' : KIND_LABEL[l.kind])
 
-export function newMask(kind: MaskKind, id: string, extra: Partial<Mask> = {}): Mask {
-  const m: Mask = { id, kind, invert: false, adjustments: { ...DEFAULT_LOCAL }, ...extra }
-  if (kind === 'linear' && !m.linear) m.linear = { x0: 0.5, y0: 0.05, x1: 0.5, y1: 0.5 }
-  if (kind === 'radial' && !m.radial) m.radial = { cx: 0.5, cy: 0.5, rx: 0.25, ry: 0.25, feather: 0.5 }
-  if (kind === 'brush' && !m.strokes) m.strokes = []
-  return m
+/** "Kuas", or "Kuas 2" when the mask has several of the same kind. */
+export function layerLabel(m: Mask, l: MaskLayer): string {
+  const same = m.layers.filter((x) => kindLabel(x) === kindLabel(l))
+  return same.length > 1 ? `${kindLabel(l)} ${same.indexOf(l) + 1}` : kindLabel(l)
 }
 
-export function normalizeMask(m: Mask): Mask {
-  return { ...m, invert: !!m.invert, adjustments: { ...DEFAULT_LOCAL, ...m.adjustments } }
+export function newLayer(kind: MaskKind, id: string, op: LayerOp = 'add', extra: Partial<MaskLayer> = {}): MaskLayer {
+  const l: MaskLayer = { id, kind, op, ...extra }
+  if (kind === 'linear' && !l.linear) l.linear = { x0: 0.5, y0: 0.05, x1: 0.5, y1: 0.5 }
+  if (kind === 'radial' && !l.radial) l.radial = { cx: 0.5, cy: 0.5, rx: 0.25, ry: 0.25, feather: 0.5 }
+  if (kind === 'brush' && !l.strokes) l.strokes = []
+  return l
+}
+
+export function newMask(id: string, layer: MaskLayer): Mask {
+  return { id, invert: false, adjustments: { ...DEFAULT_LOCAL }, layers: [layer] }
+}
+
+/** Masks saved before layers existed were a single selection stored on the mask itself. */
+type StoredMask = Omit<Mask, 'layers'> & Partial<Pick<Mask, 'layers'>> & Partial<Omit<MaskLayer, 'id' | 'op'>>
+
+export function normalizeMask(m: StoredMask): Mask {
+  const { id, invert, adjustments, layers, ...old } = m
+  return {
+    id,
+    invert: !!invert,
+    adjustments: { ...DEFAULT_LOCAL, ...adjustments },
+    layers: layers ?? (old.kind ? [newLayer(old.kind, id, 'add', old)] : []),
+  }
 }
 
 /** Cheap change signature for a brush mask (avoids stringifying every point). */

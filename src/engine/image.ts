@@ -88,7 +88,7 @@ export async function exportPhoto(
       const blob = loadRaster && (await loadRaster(h.key))
       if (blob) r.setHealPatch(h.key, await decodeBlob(blob))
     }
-    const subjectKeys = state.masks.map((m) => m.subjectKey)
+    const subjectKeys = state.masks.flatMap((m) => m.layers.map((l) => l.subjectKey))
     if (state.lensBlur.amount > 0 && state.lensBlur.focus === 'subject') subjectKeys.push(state.lensBlur.subjectKey)
     for (const key of subjectKeys) {
       if (!key || !loadRaster) continue
