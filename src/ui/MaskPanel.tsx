@@ -1,7 +1,9 @@
-import { LOCAL_SLIDERS, MASK_LABEL, MAX_MASKS, type Mask, type MaskKind } from '../engine/masks'
+import { LOCAL_SLIDERS, MAX_MASKS, maskLabel, type Mask, type MaskKind } from '../engine/masks'
 import { Icon } from './Icon'
 import type { BrushSettings } from './MaskOverlay'
 import { Slider } from './Slider'
+
+export type PickMode = 'new' | 'add' | 'subtract'
 
 interface Props {
   masks: Mask[]
@@ -12,6 +14,8 @@ interface Props {
   error: string | null
   onSelect: (id: string | null) => void
   onAdd: (kind: MaskKind) => void
+  /** Let the user tap an object: a new mask, or a correction of the selected one. */
+  onPick: (mode: PickMode) => void
   onRemove: (id: string) => void
   onToggleOverlay: () => void
   onBrush: (b: BrushSettings) => void
@@ -21,8 +25,9 @@ interface Props {
   onApply: (m: Mask) => void
 }
 
-const ADD: { kind: MaskKind; label: string; icon: string }[] = [
+const ADD: { kind: MaskKind | 'object'; label: string; icon: string }[] = [
   { kind: 'subject', label: 'Subjek', icon: 'subject' },
+  { kind: 'object', label: 'Objek', icon: 'object' },
   { kind: 'brush', label: 'Kuas', icon: 'brush' },
   { kind: 'linear', label: 'Linear', icon: 'linear' },
   { kind: 'radial', label: 'Radial', icon: 'radial' },
@@ -38,7 +43,7 @@ export function MaskPanel(props: Props) {
       <div className="section-label">Tambah masker</div>
       <div className="add-grid">
         {ADD.map((a) => (
-          <button key={a.kind} className="add-btn" disabled={full || !!busy} onClick={() => props.onAdd(a.kind)}>
+          <button key={a.kind} className="add-btn" disabled={full || !!busy} onClick={() => (a.kind === 'object' ? props.onPick('new') : props.onAdd(a.kind))}>
             <Icon name={a.icon} size={22} />
             <span>{a.label}</span>
           </button>
@@ -54,7 +59,7 @@ export function MaskPanel(props: Props) {
           <div className="chips">
             {masks.map((m, i) => (
               <button key={m.id} className={m.id === selectedId ? 'chip on' : 'chip'} onClick={() => props.onSelect(m.id === selectedId ? null : m.id)}>
-                {i + 1}. {MASK_LABEL[m.kind]}
+                {i + 1}. {maskLabel(m)}
               </button>
             ))}
           </div>
@@ -75,6 +80,19 @@ export function MaskPanel(props: Props) {
             </button>
           </div>
 
+          {sel.kind === 'subject' && (
+            <>
+              <div className="row-buttons" style={{ marginTop: 8 }}>
+                <button className="btn" disabled={!!busy} onClick={() => props.onPick('add')}>
+                  <Icon name="plus" size={18} /> Tambah objek
+                </button>
+                <button className="btn" disabled={!!busy} onClick={() => props.onPick('subtract')}>
+                  <Icon name="minus" size={18} /> Kurangi
+                </button>
+              </div>
+              <p className="hint">Ada yang kurang atau kelebihan? Ketuk bagiannya di foto, AI yang merapikan.</p>
+            </>
+          )}
           {sel.kind === 'brush' && (
             <>
               <div className="chips" style={{ marginTop: 10 }}>
@@ -123,7 +141,7 @@ export function MaskPanel(props: Props) {
         </>
       )}
       {!sel && masks.length > 0 && <p className="hint">Pilih masker di atas untuk mengedit.</p>}
-      {!masks.length && <p className="hint">Masker membatasi penyesuaian ke bagian tertentu foto, misalnya mencerahkan wajah atau menggelapkan langit.</p>}
+      {!masks.length && <p className="hint"><b>Subjek</b> memilih objek utama foto secara otomatis. <b>Objek</b> memilih apa pun yang kamu ketuk, misalnya pohon, baju, atau mobil.</p>}
     </div>
   )
 }

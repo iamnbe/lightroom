@@ -204,7 +204,7 @@ h1, h2 { margin: 0; }
 .mask-line.dashed { stroke-dasharray: 5 5; }
 .mask-line.thin { stroke-width: 1; opacity: .6; }
 .mask-handle { fill: var(--accent); stroke: #fff; stroke-width: 2; }
-.add-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.add-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
 .add-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-radius: 12px; background: var(--panel-2); font-size: 12px; }
 .btn.on { background: var(--accent); color: var(--accent-ink); }
 .busy-pill { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,.7); padding: 8px 14px; border-radius: 16px; font-size: 13px; pointer-events: none; }
@@ -257,6 +257,22 @@ h1, h2 { margin: 0; }
   position: absolute; left: 50%; top: 10px; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
   background: rgba(28,28,28,.8); padding: 6px 12px; border-radius: 999px; font-size: 12px;
 }
+
+/* ---------- AI selection ---------- */
+.pick-overlay.busy { pointer-events: none; }
+.ai-bar {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; display: flex; gap: 4px; padding: 4px;
+  background: rgba(28,28,28,.88); border-radius: 999px; font-size: 13px; white-space: nowrap;
+}
+.ai-bar button { padding: 9px 15px; border-radius: 999px; }
+.ai-bar button.on { background: var(--accent); color: var(--accent-ink); }
+.ai-bar button:disabled { opacity: .45; }
+.floating .ai-bar { bottom: calc(var(--nav) + 14px); }
+.ai-status {
+  position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 3; pointer-events: none; max-width: calc(100% - 32px); width: max-content;
+  background: rgba(28,28,28,.88); padding: 8px 14px; border-radius: 16px; font-size: 13px; line-height: 1.35; text-align: center;
+}
+.floating .ai-status { top: calc(var(--top) + 6px); }
 
 /* ---------- lens blur ---------- */
 .focus-overlay { cursor: crosshair; }
