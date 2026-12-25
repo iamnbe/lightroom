@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import type { Geometry } from '../engine/adjustments'
 import type { LensCorrection } from '../engine/lens'
 import { outputToSource, sourceToOutput, type Size } from '../engine/geometry'
-import type { Mask } from '../engine/masks'
+import type { MaskLayer } from '../engine/masks'
 
 export interface BrushSettings {
   size: number // fraction of long edge
@@ -12,7 +12,7 @@ export interface BrushSettings {
 
 interface Props {
   lens: LensCorrection
-  mask: Mask
+  mask: MaskLayer
   geometry: Geometry
   src: Size
   /** Displayed size in CSS px and output size in source px. */
@@ -20,12 +20,12 @@ interface Props {
   out: Size
   brush: BrushSettings
   onStart: () => void
-  onChange: (m: Mask) => void
+  onChange: (m: MaskLayer) => void
   onEnd: () => void
 }
 
 type Drag =
-  | { kind: 'p0' | 'p1' | 'line' | 'center' | 'rx' | 'ry'; id: number; start: [number, number]; mask: Mask }
+  | { kind: 'p0' | 'p1' | 'line' | 'center' | 'rx' | 'ry'; id: number; start: [number, number]; mask: MaskLayer }
   | { kind: 'paint'; id: number }
 
 export function MaskOverlay({ mask, lens, geometry, src, css, out, brush, onStart, onChange, onEnd }: Props) {

@@ -103,16 +103,24 @@ export async function detectObject(source: Source, w: number, h: number, point: 
   return toCanvas(mask)
 }
 
-/** Adds the object at a point to an existing mask, or removes it. */
-export async function refineMask(
+/** Whether a stored selection covers a point (source uv). */
+export function isSelected(img: CanvasImageSource & { width: number; height: number }, p: Point): boolean {
+  const c = document.createElement('canvas')
+  c.width = c.height = 1
+  const ctx = c.getContext('2d')!
+  ctx.drawImage(img, -Math.floor(p.x * img.width), -Math.floor(p.y * img.height))
+  return ctx.getImageData(0, 0, 1, 1).data[3] > 127
+}
+
+/** Selects the part at a point that should be taken away from an earlier selection. */
+export async function detectCut(
   source: Source,
   w: number,
   h: number,
   base: CanvasImageSource & { width: number; height: number },
   point: Point,
-  op: 'add' | 'subtract',
   onStatus: (text: string) => void,
 ) {
-  const { mask } = await enqueue({ kind: 'refine', image: pixels(source, w, h), point, op, base: fromImage(base) }, onStatus)
+  const { mask } = await enqueue({ kind: 'cut', image: pixels(source, w, h), point, base: fromImage(base) }, onStatus)
   return toCanvas(mask)
 }

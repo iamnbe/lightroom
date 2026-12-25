@@ -15,6 +15,32 @@ uniform sampler2D uTex;
 out vec4 outColor;
 void main() { outColor = texture(uTex, vUv); }`
 
+/** Weight of one mask layer in source-uv space, blended into its mask's channel. */
+export const MASK_LAYER_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform int uType;       // 1 linear, 2 radial, 3 raster (brush/AI selection)
+uniform vec4 uGeo;       // linear: x0,y0,x1,y1 / radial: cx,cy,rx,ry (scaled space)
+uniform float uFeather;
+uniform vec2 uSrcScale;  // source size / long edge: makes distances round
+uniform sampler2D uTex;
+out vec4 outColor;
+void main() {
+  vec2 p = vUv * uSrcScale;
+  float w;
+  if (uType == 1) {
+    vec2 a = uGeo.xy * uSrcScale;
+    vec2 ab = uGeo.zw * uSrcScale - a;
+    w = 1.0 - smoothstep(0.0, 1.0, dot(p - a, ab) / max(dot(ab, ab), 1e-8));
+  } else if (uType == 2) {
+    float d = length((p - uGeo.xy * uSrcScale) / max(uGeo.zw, vec2(1e-4)));
+    w = 1.0 - smoothstep(1.0 - clamp(uFeather, 0.001, 1.0), 1.0, d);
+  } else {
+    w = texture(uTex, vUv).a;
+  }
+  outColor = vec4(w);
+}`
+
 /** Separable 9-tap gaussian blur. */
 export const BLUR_FRAG = /* glsl */ `#version 300 es
 precision highp float;
@@ -221,18 +247,15 @@ uniform bool uUseGrade;
 uniform vec4 uGrade[4];      // per zone (shadows, midtones, highlights, global): tint rgb * sat, lum
 uniform vec2 uGradeShape;    // pivot, width
 
-// masks (local adjustments), up to 4
-uniform vec2 uSrcScale;      // source size / long edge: makes mask distances round
-uniform int uMaskType[4];    // 0 none, 1 linear, 2 radial, 3 raster (brush/subject)
-uniform vec4 uMaskGeo[4];    // linear: x0,y0,x1,y1 / radial: cx,cy,rx,ry (scaled space)
-uniform vec2 uMaskOpt[4];    // feather, invert
-uniform vec4 uMaskAdj0[4];   // exposure, contrast, highlights, shadows
-uniform vec4 uMaskAdj1[4];   // whites, blacks, temperature, tint
-uniform vec4 uMaskAdj2[4];   // saturation, clarity, dehaze, -
-uniform sampler2D uMaskTex0;
-uniform sampler2D uMaskTex1;
-uniform sampler2D uMaskTex2;
-uniform sampler2D uMaskTex3;
+// masks (local adjustments), up to 8; their layers are flattened by MASK_LAYER_FRAG
+uniform vec2 uSrcScale;      // source size / long edge: makes distances round
+uniform bool uMaskOn[8];
+uniform bool uMaskInvert[8];
+uniform vec4 uMaskAdj0[8];   // exposure, contrast, highlights, shadows
+uniform vec4 uMaskAdj1[8];   // whites, blacks, temperature, tint
+uniform vec4 uMaskAdj2[8];   // saturation, clarity, dehaze, -
+uniform sampler2D uMaskTex0;  // masks 1-4, one per channel
+uniform sampler2D uMaskTex1;  // masks 5-8
 uniform int uShowMask;       // index of mask to tint red, -1 for none
 
 out vec4 outColor;
@@ -315,36 +338,6 @@ vec3 wbGain(float t, float m) {
   return wb / dot(wb, LUMA); // keep overall brightness stable
 }
 
-float rasterMask(int i, vec2 uv) {
-  if (i == 0) return texture(uMaskTex0, uv).a;
-  if (i == 1) return texture(uMaskTex1, uv).a;
-  if (i == 2) return texture(uMaskTex2, uv).a;
-  return texture(uMaskTex3, uv).a;
-}
-
-float maskWeight(int i, vec2 uv) {
-  int type = uMaskType[i];
-  if (type == 0) return 0.0;
-  vec2 p = uv * uSrcScale;
-  vec4 g = uMaskGeo[i];
-  float w = 0.0;
-  if (type == 1) {
-    vec2 a = g.xy * uSrcScale;
-    vec2 b = g.zw * uSrcScale;
-    vec2 ab = b - a;
-    float t = dot(p - a, ab) / max(dot(ab, ab), 1e-8);
-    w = 1.0 - smoothstep(0.0, 1.0, t);
-  } else if (type == 2) {
-    vec2 c = g.xy * uSrcScale;
-    float d = length((p - c) / max(g.zw, vec2(1e-4)));
-    float f = clamp(uMaskOpt[i].x, 0.001, 1.0);
-    w = 1.0 - smoothstep(1.0 - f, 1.0, d);
-  } else {
-    w = rasterMask(i, uv);
-  }
-  return uMaskOpt[i].y > 0.5 ? 1.0 - w : w;
-}
-
 float blurAmount(vec2 uv) {
   if (uFocusMode == 1) return 1.0 - texture(uFocusTex, uv).a;
   float dist = length((uv - uFocus.xy) * uSrcScale);
@@ -410,9 +403,12 @@ void main() {
   float whites = uWhites, blacks = uBlacks, temp = uTemp, tint = uTint;
   float saturation = uSaturation, clarity = uClarity, dehaze = uDehaze;
   float shown = 0.0;
-  for (int i = 0; i < 4; i++) {
-    if (uMaskType[i] == 0) continue;
-    float m = maskWeight(i, uv);
+  vec4 masksA = texture(uMaskTex0, uv);
+  vec4 masksB = texture(uMaskTex1, uv);
+  for (int i = 0; i < 8; i++) {
+    if (!uMaskOn[i]) continue;
+    float m = i < 4 ? masksA[i] : masksB[i - 4];
+    if (uMaskInvert[i]) m = 1.0 - m;
     if (i == uShowMask) shown = m;
     exposure += m * uMaskAdj0[i].x;
     contrast += m * uMaskAdj0[i].y;

@@ -1,21 +1,26 @@
-import { LOCAL_SLIDERS, MAX_MASKS, maskLabel, type Mask, type MaskKind } from '../engine/masks'
+import { useState } from 'react'
+import { layerLabel, LOCAL_SLIDERS, MAX_MASKS, type Mask, type MaskKind, type MaskLayer } from '../engine/masks'
 import { Icon } from './Icon'
 import type { BrushSettings } from './MaskOverlay'
 import { Slider } from './Slider'
 
+/** Where the next selection goes: a mask of its own, or a layer of the selected mask. */
 export type PickMode = 'new' | 'add' | 'subtract'
 
 interface Props {
   masks: Mask[]
   selectedId: string | null
+  layerId: string | null
   brush: BrushSettings
   showOverlay: boolean
   busy: string | null
   error: string | null
   onSelect: (id: string | null) => void
-  onAdd: (kind: MaskKind) => void
-  /** Let the user tap an object: a new mask, or a correction of the selected one. */
-  onPick: (mode: PickMode) => void
+  onSelectLayer: (id: string) => void
+  onRemoveLayer: (m: Mask, layerId: string) => void
+  onAdd: (kind: MaskKind, target: PickMode) => void
+  /** Let the user tap an object in the photo. */
+  onPick: (target: PickMode) => void
   onRemove: (id: string) => void
   onToggleOverlay: () => void
   onBrush: (b: BrushSettings) => void
@@ -25,7 +30,7 @@ interface Props {
   onApply: (m: Mask) => void
 }
 
-const ADD: { kind: MaskKind | 'object'; label: string; icon: string }[] = [
+const TOOLS: { kind: MaskKind | 'object'; label: string; icon: string }[] = [
   { kind: 'subject', label: 'Subjek', icon: 'subject' },
   { kind: 'object', label: 'Objek', icon: 'object' },
   { kind: 'brush', label: 'Kuas', icon: 'brush' },
@@ -33,67 +38,128 @@ const ADD: { kind: MaskKind | 'object'; label: string; icon: string }[] = [
   { kind: 'radial', label: 'Radial', icon: 'radial' },
 ]
 
+const layerIcon = (l: MaskLayer) => (l.picked ? 'object' : l.kind)
+
 export function MaskPanel(props: Props) {
   const { masks, selectedId, brush, busy, error } = props
   const sel = masks.find((m) => m.id === selectedId) ?? null
+  const layer = sel?.layers.find((l) => l.id === props.layerId) ?? null
   const full = masks.length >= MAX_MASKS
+  /** Which tool list is open. Without a selected mask it is always the one for a new mask. */
+  const [open, setOpen] = useState<PickMode | null>(null)
+  const target = sel ? open : full ? null : 'new'
+
+  const toggle = (t: PickMode) => setOpen(open === t ? null : t)
+  const choose = (kind: MaskKind | 'object') => {
+    if (!target) return
+    setOpen(null)
+    if (kind === 'object') props.onPick(target)
+    else props.onAdd(kind, target)
+  }
+  const setLayer = (m: Mask, l: MaskLayer): Mask => ({ ...m, layers: m.layers.map((x) => (x.id === l.id ? l : x)) })
+  const editLayer = (l: MaskLayer) => sel && props.onChange(setLayer(sel, l))
+  const applyLayer = (l: MaskLayer) => sel && props.onApply(setLayer(sel, l))
+
+  const tools = target && (
+    <div className="add-grid">
+      {TOOLS.map((t) => (
+        <button key={t.kind} className="add-btn" disabled={!!busy} onClick={() => choose(t.kind)}>
+          <Icon name={t.icon} size={22} />
+          <span>{t.label}</span>
+        </button>
+      ))}
+    </div>
+  )
 
   return (
     <div className="mask-panel">
-      <div className="section-label">Tambah masker</div>
-      <div className="add-grid">
-        {ADD.map((a) => (
-          <button key={a.kind} className="add-btn" disabled={full || !!busy} onClick={() => (a.kind === 'object' ? props.onPick('new') : props.onAdd(a.kind))}>
-            <Icon name={a.icon} size={22} />
-            <span>{a.label}</span>
-          </button>
-        ))}
-      </div>
+      {masks.length > 0 && (
+        <div className="chips">
+          {masks.map((m, i) => (
+            <button
+              key={m.id}
+              className={m.id === selectedId ? 'chip on' : 'chip'}
+              onClick={() => {
+                setOpen(null)
+                props.onSelect(m.id)
+              }}
+            >
+              Masker {i + 1}
+            </button>
+          ))}
+          {!full && (
+            <button
+              className={!sel ? 'chip on' : 'chip'}
+              onClick={() => {
+                setOpen(null)
+                props.onSelect(null)
+              }}
+            >
+              + Baru
+            </button>
+          )}
+        </div>
+      )}
       {busy && <div className="hint">{busy}</div>}
       {error && <div className="error">{error}</div>}
-      {full && <div className="hint">Maksimal {MAX_MASKS} masker per foto.</div>}
 
-      {masks.length > 0 && (
+      {!sel && (
         <>
-          <div className="section-label">Masker</div>
-          <div className="chips">
-            {masks.map((m, i) => (
-              <button key={m.id} className={m.id === selectedId ? 'chip on' : 'chip'} onClick={() => props.onSelect(m.id === selectedId ? null : m.id)}>
-                {i + 1}. {maskLabel(m)}
-              </button>
-            ))}
-          </div>
+          <div className="section-label">Buat masker baru</div>
+          {tools}
+          {full && <div className="hint">Maksimal {MAX_MASKS} masker per foto. Pilih masker untuk menambah lapisan.</div>}
+          {!masks.length && (
+            <p className="hint">
+              <b>Subjek</b> memilih objek utama foto secara otomatis. <b>Objek</b> memilih apa pun yang kamu ketuk. Setelah itu, lapisan lain bisa ditambahkan ke masker yang sama.
+            </p>
+          )}
         </>
       )}
 
       {sel && (
         <>
+          <ul className="layers">
+            {[...sel.layers].reverse().map((l) => {
+              const name = layerLabel(sel, l)
+              return (
+                <li key={l.id} className={['layer', l.id === layer?.id && 'on', l.hidden && 'off'].filter(Boolean).join(' ')}>
+                  <button className="layer-name" onClick={() => props.onSelectLayer(l.id)} aria-pressed={l.id === layer?.id}>
+                    <Icon name={layerIcon(l)} size={20} />
+                    <span>{name}</span>
+                  </button>
+                  <button
+                    className={l.op === 'add' ? 'layer-op' : 'layer-op minus'}
+                    onClick={() => applyLayer({ ...l, op: l.op === 'add' ? 'subtract' : 'add' })}
+                    aria-label={`${name}: ${l.op === 'add' ? 'menambah, ubah jadi mengurangi' : 'mengurangi, ubah jadi menambah'}`}
+                  >
+                    <Icon name={l.op === 'add' ? 'plus' : 'minus'} size={16} />
+                  </button>
+                  <button className="layer-btn" onClick={() => applyLayer({ ...l, hidden: !l.hidden })} aria-label={`${l.hidden ? 'Tampilkan' : 'Sembunyikan'} ${name}`}>
+                    <Icon name={l.hidden ? 'eyeOff' : 'eye'} size={19} />
+                  </button>
+                  <button className="layer-btn" onClick={() => props.onRemoveLayer(sel, l.id)} aria-label={`Hapus ${name}`}>
+                    <Icon name="trash" size={19} />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
           <div className="row-buttons">
-            <button className={props.showOverlay ? 'btn on' : 'btn'} onClick={props.onToggleOverlay}>
-              <Icon name="eye" size={18} /> Overlay
+            <button className={open === 'add' ? 'btn on' : 'btn'} disabled={!!busy} onClick={() => toggle('add')}>
+              <Icon name="plus" size={18} /> Tambah
             </button>
-            <button className={sel.invert ? 'btn on' : 'btn'} onClick={() => props.onApply({ ...sel, invert: !sel.invert })}>
-              <Icon name="invert" size={18} /> Balik
-            </button>
-            <button className="btn" onClick={() => props.onRemove(sel.id)}>
-              <Icon name="trash" size={18} /> Hapus
+            <button className={open === 'subtract' ? 'btn on' : 'btn'} disabled={!!busy} onClick={() => toggle('subtract')}>
+              <Icon name="minus" size={18} /> Kurangi
             </button>
           </div>
-
-          {sel.kind === 'subject' && (
+          {tools && (
             <>
-              <div className="row-buttons" style={{ marginTop: 8 }}>
-                <button className="btn" disabled={!!busy} onClick={() => props.onPick('add')}>
-                  <Icon name="plus" size={18} /> Tambah objek
-                </button>
-                <button className="btn" disabled={!!busy} onClick={() => props.onPick('subtract')}>
-                  <Icon name="minus" size={18} /> Kurangi
-                </button>
-              </div>
-              <p className="hint">Ada yang kurang atau kelebihan? Ketuk bagiannya di foto, AI yang merapikan.</p>
+              <div className="section-label">{open === 'add' ? 'Tambahkan ke masker ini dengan' : 'Kurangi masker ini dengan'}</div>
+              {tools}
             </>
           )}
-          {sel.kind === 'brush' && (
+
+          {layer?.kind === 'brush' && (
             <>
               <div className="chips" style={{ marginTop: 10 }}>
                 <button className={!brush.erase ? 'chip on' : 'chip'} onClick={() => props.onBrush({ ...brush, erase: false })}>
@@ -108,20 +174,32 @@ export function MaskPanel(props: Props) {
               <p className="hint">Lukis langsung di foto. Pengaturan kuas berlaku untuk goresan berikutnya.</p>
             </>
           )}
-          {sel.kind === 'radial' && sel.radial && (
+          {layer?.kind === 'radial' && layer.radial && (
             <Slider
               label="Kelembutan tepi"
-              value={Math.round(sel.radial.feather * 100)}
+              value={Math.round(layer.radial.feather * 100)}
               min={0}
               max={100}
               step={1}
               neutral={50}
               onStart={props.onStart}
-              onChange={(v) => props.onChange({ ...sel, radial: { ...sel.radial!, feather: v / 100 } })}
+              onChange={(v) => editLayer({ ...layer, radial: { ...layer.radial!, feather: v / 100 } })}
               onEnd={props.onEnd}
             />
           )}
-          {sel.kind === 'linear' && <p className="hint">Geser titik besar (efek penuh) dan titik kecil (efek habis). Titik tengah memindahkan gradien.</p>}
+          {layer?.kind === 'linear' && <p className="hint">Geser titik besar (efek penuh) dan titik kecil (efek habis). Titik tengah memindahkan gradien.</p>}
+
+          <div className="row-buttons" style={{ marginTop: 14 }}>
+            <button className={props.showOverlay ? 'btn on' : 'btn'} onClick={props.onToggleOverlay}>
+              <Icon name="eye" size={18} /> Overlay
+            </button>
+            <button className={sel.invert ? 'btn on' : 'btn'} onClick={() => props.onApply({ ...sel, invert: !sel.invert })}>
+              <Icon name="invert" size={18} /> Balik
+            </button>
+            <button className="btn" onClick={() => props.onRemove(sel.id)}>
+              <Icon name="trash" size={18} /> Hapus
+            </button>
+          </div>
 
           <div className="section-label">Penyesuaian di area masker</div>
           {LOCAL_SLIDERS.map((s) => (
@@ -140,8 +218,6 @@ export function MaskPanel(props: Props) {
           ))}
         </>
       )}
-      {!sel && masks.length > 0 && <p className="hint">Pilih masker di atas untuk mengedit.</p>}
-      {!masks.length && <p className="hint"><b>Subjek</b> memilih objek utama foto secara otomatis. <b>Objek</b> memilih apa pun yang kamu ketuk, misalnya pohon, baju, atau mobil.</p>}
     </div>
   )
 }

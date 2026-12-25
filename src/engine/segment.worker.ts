@@ -13,7 +13,8 @@ import { combineMasks, coverage, mainRegions, overlap, promptPoints, regionAt, r
 export type SegmentJob =
   | { kind: 'auto'; image: ImageData }
   | { kind: 'point'; image: ImageData; point: Point }
-  | { kind: 'refine'; image: ImageData; point: Point; op: 'add' | 'subtract'; base: MaskData }
+  /** The part at a point to take away from `base`, an earlier AI selection. */
+  | { kind: 'cut'; image: ImageData; point: Point; base: MaskData }
 
 export type SegmentReply =
   | { type: 'progress'; loaded: number; total: number }
@@ -155,20 +156,17 @@ async function objectAt(image: ImageData, point: Point): Promise<MaskData> {
   return mask
 }
 
-async function refine(job: Extract<SegmentJob, { kind: 'refine' }>): Promise<MaskData> {
-  const { image, point, op } = job
-  const base = resizeMask(job.base, image.width, image.height)
-  const selected = valueAt(base, point) > 127
-  if (op === 'add' && selected) throw new Error('Bagian itu sudah terpilih.')
-  if (op === 'subtract' && !selected) throw new Error('Bagian itu memang belum terpilih.')
+async function cut(job: Extract<SegmentJob, { kind: 'cut' }>): Promise<MaskData> {
+  const { image, point } = job
   const area = await objectAt(image, point)
-  if (op === 'add' || overlap(area, base) < 0.5) return combineMasks(base, area, op)
+  const base = resizeMask(job.base, image.width, image.height)
+  if (overlap(area, base) < 0.5) return area
   // the tap selected the whole object: ask for the object without the tapped part instead
   const regions = mainRegions(base.data.map((v) => (v > 127 ? 1 : 0)), base.w, base.h)
   const inside = promptPoints(regions, base.w, base.h).filter((p) => Math.hypot(p.x - point.x, p.y - point.y) > 0.08)
   const rest = await segment(image, inside, [point])
-  if (valueAt(rest, point) > 127) throw new Error('AI menganggap bagian itu menyatu dengan objeknya, jadi tidak bisa dipisahkan.')
-  return combineMasks(base, { ...rest, data: rest.data.map((v) => 255 - v) }, 'subtract')
+  if (valueAt(rest, point) > 127) throw new Error('AI menganggap bagian itu menyatu dengan objeknya. Pakai Kuas untuk menguranginya.')
+  return combineMasks(base, rest, 'subtract')
 }
 
 self.onmessage = async (e: MessageEvent<SegmentJob>) => {
@@ -177,7 +175,7 @@ self.onmessage = async (e: MessageEvent<SegmentJob>) => {
     const { mask, rough } =
       job.kind === 'auto'
         ? await auto(job.image)
-        : { mask: job.kind === 'point' ? await objectAt(job.image, job.point) : await refine(job), rough: false }
+        : { mask: job.kind === 'point' ? await objectAt(job.image, job.point) : await cut(job), rough: false }
     post({ type: 'done', mask, rough }, [mask.data.buffer])
   } catch (err) {
     post({ type: 'error', message: (err as Error).message || 'Deteksi AI gagal' })
